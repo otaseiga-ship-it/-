@@ -730,11 +730,33 @@ function cameraHelp(err){
   if(/NotReadable|TrackStart|AbortError/.test(name)){
     return '<b>カメラを開けませんでした。</b><br>ほかのアプリ（カメラ・ビデオ通話など）を閉じてから、もう一度「カメラを起動」を押してください。';
   }
-  return `<b>カメラを起動できませんでした。</b><br>ページを再読み込みしてもう一度お試しください。${IS_IOS ? '<br>iPhoneでは<b>Safari</b>で開くのが確実です。' : ''}<br><small>（詳細：${escapeHtml(s.slice(0, 120))}）</small>`;
+  return `<b>カメラを起動できませんでした。</b><br>ページを再読み込みしてもう一度お試しください。${IS_IOS ? '<br>iPhoneでは<b>Safari</b>で開くのが確実です。' : ''}`;
 }
 function escapeHtml(t){ return String(t).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])); }
 
-async function startCamera(){
+// 起動処理は同時に1つだけ（許可ダイアログ中に画面復帰などで二重に起動すると失敗するため）
+let startPromise = null;
+function startCamera(){
+  if(startPromise) return startPromise;
+  if(camState !== 'off') return Promise.resolve();
+  startPromise = startCameraInner().finally(() => { startPromise = null; });
+  return startPromise;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const errText = e => String(e && (e.name || e.message) || e || '');
+// カメラの解放待ちなどで一時的に失敗した時は、少し待って1回だけやり直す
+async function startScanner(cam, config, onRead){
+  try{
+    await scanner.start(cam, config, onRead);
+  }catch(err){
+    if(/NotAllowed|PermissionDenied|SecurityError/.test(errText(err))) throw err;
+    try{ if(scanner.isScanning) await scanner.stop(); }catch(e){}
+    await sleep(600);
+    await scanner.start(cam, config, onRead);
+  }
+}
+
+async function startCameraInner(){
   if(camState !== 'off') return;
   if(typeof Html5Qrcode === 'undefined'){ toast('読み取り部品を読み込めませんでした。通信を確認してください','ng'); return; }
   // アプリ内ブラウザや非対応ブラウザでは、起動を試す前に案内を出す
@@ -764,14 +786,14 @@ async function startCamera(){
     const onRead = text => handleCode(text, 'camera');
     let camId = settings.cameraId || autoCameraId;
     try{
-      await scanner.start(camId ? camId : { facingMode:'environment' }, config, onRead);
+      await startScanner(camId ? camId : { facingMode:'environment' }, config, onRead);
     }catch(err){
       // 許可されていない時は、別のカメラで試しても同じなのでそのまま案内を出す
-      if(!camId || /NotAllowed|PermissionDenied|SecurityError/.test(String(err && (err.name || err.message) || err))) throw err;
+      if(!camId || /NotAllowed|PermissionDenied|SecurityError/.test(errText(err))) throw err;
       // 保存したカメラが見つからない時（機種変更など）は背面カメラで起動し直す
       toast('選んだカメラが見つからないため、背面カメラで起動しました','warn');
       settings.cameraId = ''; LS.set('tana_settings', settings); camId = '';
-      await scanner.start({ facingMode:'environment' }, config, onRead);
+      await startScanner({ facingMode:'environment' }, config, onRead);
     }
     camState = 'on';
     activeCamId = camId;
@@ -782,12 +804,17 @@ async function startCamera(){
     if(!cameras.length){
       await loadCameraList(false);
       if(!IS_IOS && !settings.cameraId && autoCameraId && autoCameraId !== activeCamId){
-        await stopCamera(); renderCam(); return startCamera();
+        try{ await scanner.stop(); }catch(e){}
+        camState = 'off'; renderCam();
+        await sleep(300);
+        return startCameraInner();
       }
     }
   }catch(e){
     camState = 'off';
-    showCamHelp(cameraHelp(e));
+    // 原因を調べられるよう、エラーの中身も小さく表示する
+    const detail = errText(e).slice(0, 120);
+    showCamHelp(cameraHelp(e) + (detail ? `<br><small>（エラー内容：${escapeHtml(detail)}）</small>` : ''));
     toast('カメラを起動できません。下の案内を確認してください','ng');
   }
   renderCam();
@@ -846,6 +873,8 @@ async function cycleCamera(){
   toast(`${next.label || 'カメラ'} に切り替えました（設定に保存済み）`);
 }
 async function stopCamera(){
+  // 起動中なら、起動が終わってから止める（途中で止めると起動処理と衝突する）
+  if(startPromise){ try{ await startPromise; }catch(e){} }
   if(scanner && camState !== 'off'){ try{ await scanner.stop(); }catch(e){} }
   camState = 'off'; renderCam();
 }
@@ -861,7 +890,8 @@ function renderCam(){
 }
 // 別アプリに切り替えたらカメラを止めて電池を節約
 document.addEventListener('visibilitychange', () => {
-  if(document.hidden) stopCamera();
+  // 起動中（＝カメラ許可の確認画面が出ている間）は画面が裏に回った扱いになるので止めない
+  if(document.hidden){ if(!startPromise) stopCamera(); }
   else{
     if(settings.url) pullTeam();
     if(currentView === 'scan' && settings.url) startCamera();
