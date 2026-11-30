@@ -63,6 +63,10 @@ h2{ font-size:1.05rem; margin:0 0 10px; }
 #reader{ width:100%; }
 #reader video{ display:block; }
 #cam-off{ position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:#fff; text-align:center; padding:16px; }
+/* 案内が長い時は枠を伸ばして全文を見せる */
+#reader-wrap:has(#cam-help:not([hidden])) #cam-off{ position:relative; min-height:200px; }
+#cam-help{ max-width:30em; font-size:13px; line-height:1.6; text-align:left; background:rgba(0,0,0,.55); border-radius:8px; padding:10px 12px; }
+#cam-help b{ color:#FFD98A; }
 .cam-bar{ display:flex; gap:8px; margin:8px 0 10px; }
 .cam-bar button{ flex:1; }
 
@@ -187,6 +191,7 @@ nav button[aria-current="page"]{ color:var(--loc); font-weight:700; }
       <div id="cam-off">
         <div>カメラは停止中です</div>
         <button class="btn primary" onclick="startCamera()">カメラを起動</button>
+        <div id="cam-help" hidden></div>
       </div>
     </div>
     <div class="cam-bar">
@@ -678,9 +683,68 @@ document.addEventListener('keydown', e => {
 
 /* ========== カメラ ========== */
 let scanner = null, camState = 'off'; // off / on / paused
+
+// 利用環境の判定（iPhoneはどのブラウザも中身はSafariと同じ仕組み）
+const UA = navigator.userAgent;
+const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+const IN_APP = /Slack|Line\/|FBAN|FBAV|Instagram|Twitter|MicroMessenger|KAKAOTALK/i.test(UA);
+const IOS_BROWSER = /CriOS/.test(UA) ? 'Chrome' : /FxiOS/.test(UA) ? 'Firefox' : /EdgiOS/.test(UA) ? 'Edge' : 'Safari';
+
+function showCamHelp(html){
+  const el = document.getElementById('cam-help');
+  el.innerHTML = html || '';
+  el.hidden = !html;
+}
+
+// カメラが使えない理由を、端末に合わせた手順つきで説明する
+function cameraHelp(err){
+  const s = String(err && (err.name || err.message) || err || '');
+  const name = (s.match(/NotAllowedError|PermissionDeniedError|NotFoundError|DevicesNotFoundError|NotReadableError|TrackStartError|OverconstrainedError|SecurityError|AbortError/) || [''])[0];
+  if(IN_APP){
+    return '<b>アプリ内のブラウザ（Slackなど）ではカメラを使えません。</b><br>'
+      + '画面右上（または右下）のメニューから「Safariで開く」「ブラウザで開く」を選んで、開き直してください。';
+  }
+  if(!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    return '<b>このブラウザではカメラを使えません。</b><br>'
+      + (IS_IOS ? 'iPhoneの<b>Safari</b>でこのページを開いてください。' : 'ChromeまたはSafariの最新版で開いてください。');
+  }
+  if(/NotAllowed|PermissionDenied|SecurityError/.test(name)){
+    if(IS_IOS && IOS_BROWSER !== 'Safari'){
+      return `<b>カメラの使用が許可されていません。</b><br>`
+        + `① iPhoneの「設定」アプリ → 下の方の「${IOS_BROWSER}」→「カメラ」をオンにする<br>`
+        + `② このページを再読み込みして「カメラを起動」を押す<br>`
+        + `③ 「カメラへのアクセスを求めています」と出たら「許可」を押す<br>`
+        + `うまくいかない時は<b>Safari</b>で開くのが確実です。`;
+    }
+    if(IS_IOS){
+      return '<b>カメラの使用が許可されていません。</b><br>'
+        + '① アドレスバー左の「ぁあ」（または「ああ」）→「Webサイトの設定」→「カメラ」を「許可」にする<br>'
+        + '② それでもだめな時は、「設定」アプリ →「アプリ」→「Safari」→「カメラ」を「確認」か「許可」にする<br>'
+        + '③ このページを再読み込みして「カメラを起動」を押す';
+    }
+    return '<b>カメラの使用が許可されていません。</b><br>アドレスバーの鍵マーク（またはカメラのマーク）からカメラを「許可」にして、ページを再読み込みしてください。';
+  }
+  if(/NotFound|DevicesNotFound|Overconstrained/.test(name)){
+    return '<b>使えるカメラが見つかりません。</b><br>設定画面の「カメラ」を「自動」に戻してから、もう一度起動してください。';
+  }
+  if(/NotReadable|TrackStart|AbortError/.test(name)){
+    return '<b>カメラを開けませんでした。</b><br>ほかのアプリ（カメラ・ビデオ通話など）を閉じてから、もう一度「カメラを起動」を押してください。';
+  }
+  return `<b>カメラを起動できませんでした。</b><br>ページを再読み込みしてもう一度お試しください。${IS_IOS ? '<br>iPhoneでは<b>Safari</b>で開くのが確実です。' : ''}<br><small>（詳細：${escapeHtml(s.slice(0, 120))}）</small>`;
+}
+function escapeHtml(t){ return String(t).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])); }
+
 async function startCamera(){
   if(camState !== 'off') return;
   if(typeof Html5Qrcode === 'undefined'){ toast('読み取り部品を読み込めませんでした。通信を確認してください','ng'); return; }
+  // アプリ内ブラウザや非対応ブラウザでは、起動を試す前に案内を出す
+  if(IN_APP || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    showCamHelp(cameraHelp(null));
+    toast('このブラウザではカメラを使えません','ng');
+    renderCam();
+    return;
+  }
+  showCamHelp('');
   try{
     if(!scanner){
       scanner = new Html5Qrcode('reader', {
@@ -702,7 +766,8 @@ async function startCamera(){
     try{
       await scanner.start(camId ? camId : { facingMode:'environment' }, config, onRead);
     }catch(err){
-      if(!camId) throw err;
+      // 許可されていない時は、別のカメラで試しても同じなのでそのまま案内を出す
+      if(!camId || /NotAllowed|PermissionDenied|SecurityError/.test(String(err && (err.name || err.message) || err))) throw err;
       // 保存したカメラが見つからない時（機種変更など）は背面カメラで起動し直す
       toast('選んだカメラが見つからないため、背面カメラで起動しました','warn');
       settings.cameraId = ''; LS.set('tana_settings', settings); camId = '';
@@ -713,15 +778,17 @@ async function startCamera(){
     // ピント合わせを自動に（対応端末のみ）
     try{ await scanner.applyVideoConstraints({ advanced:[{ focusMode:'continuous' }] }); }catch(e){}
     // 初回はカメラ許可後に一覧を取得し、自動モードなら望遠を避けたレンズへ切り替える
+    // iPhoneは背面指定で標準の広角レンズが選ばれるうえ、止めてすぐ開き直すと失敗しやすいので切り替えない
     if(!cameras.length){
       await loadCameraList(false);
-      if(!settings.cameraId && autoCameraId && autoCameraId !== activeCamId){
+      if(!IS_IOS && !settings.cameraId && autoCameraId && autoCameraId !== activeCamId){
         await stopCamera(); renderCam(); return startCamera();
       }
     }
   }catch(e){
     camState = 'off';
-    toast('カメラを起動できません。ブラウザのカメラ許可を確認してください','ng');
+    showCamHelp(cameraHelp(e));
+    toast('カメラを起動できません。下の案内を確認してください','ng');
   }
   renderCam();
 }
