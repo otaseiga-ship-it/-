@@ -1,0 +1,1029 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>イベント物販ターミナル</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
+<!-- バージョン固定（棚卸アプリと同じ読み取り部品） -->
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+/* 棚卸アプリ（青・オレンジ）と取り違えないよう、イベントは紫系。工程ごとに色を変える */
+:root{
+  --bg:#EEEAF4; --surface:#FFFFFF; --ink:#1E1A2B; --muted:#5E5872; --line:#D3CCE0;
+  --loc:#5B3E96; --loc-soft:#ECE5F8; --on-loc:#FFFFFF;
+  --ok:#1D7F46; --ng:#C42626; --warn:#A35F00;
+  --font:"BIZ UDPGothic","Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",Meiryo,sans-serif;
+  color-scheme:light; box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+:root[data-step="締め"]{ --loc:#0F6E6A; --loc-soft:#DDF2F0; }
+:root[data-step="戻し"]{ --loc:#4B5563; --loc-soft:#E6E9EE; }
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#14111B; --surface:#1F1A29; --ink:#ECE8F4; --muted:#A79FBA; --line:#342C44;
+         --loc:#A98BEA; --loc-soft:#2A2140; --on-loc:#120E1A; --ok:#4CC27E; --ng:#FF6E6E; --warn:#F0A63C; color-scheme:dark; }
+  :root[data-step="締め"]{ --loc:#4FC7BF; --loc-soft:#12302E; }
+  :root[data-step="戻し"]{ --loc:#AAB4C3; --loc-soft:#262B33; }
+}
+*,*::before,*::after{ box-sizing:inherit; }
+[hidden]{ display:none !important; }
+body{ margin:0; background:var(--bg); color:var(--ink); font-family:var(--font); font-size:16px; line-height:1.5; -webkit-tap-highlight-color:transparent; }
+button,input,select{ font:inherit; color:inherit; }
+button{ cursor:pointer; }
+:focus-visible{ outline:3px solid var(--loc); outline-offset:2px; }
+.num{ font-variant-numeric:tabular-nums; }
+
+body::before{ content:""; position:fixed; inset:0 0 auto; height:env(safe-area-inset-top,0px); z-index:10; background:var(--loc); }
+header{ position:sticky; top:env(safe-area-inset-top,0px); z-index:9; background:var(--loc); color:var(--on-loc); padding:10px 14px 12px; transition:background .25s; }
+.head-row{ display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.app-name{ font-weight:700; font-size:.85rem; opacity:.9; }
+.sync-pill{ font-size:.8rem; padding:3px 10px; border-radius:999px; background:rgba(255,255,255,.2); border:0; color:inherit; }
+.sync-pill.alert{ background:var(--surface); color:var(--ng); font-weight:700; }
+.ev-name{ font-size:1.15rem; font-weight:700; margin:4px 0 8px; word-break:break-all; }
+.ev-name small{ font-size:.8rem; font-weight:400; opacity:.85; margin-left:6px; }
+.steps{ display:grid; grid-template-columns:repeat(3,1fr); background:rgba(0,0,0,.2); border-radius:10px; padding:4px; gap:4px; }
+.steps button{ border:0; background:transparent; color:inherit; padding:9px 0; border-radius:7px; font-size:1.05rem; font-weight:700; opacity:.75; }
+.steps button[aria-pressed="true"]{ background:var(--surface); color:var(--loc); opacity:1; }
+.days{ display:flex; gap:6px; margin-top:8px; overflow-x:auto; }
+.days button{ border:1px solid rgba(255,255,255,.5); background:transparent; color:inherit; border-radius:999px; padding:4px 12px; font-size:.85rem; white-space:nowrap; }
+.days button[aria-pressed="true"]{ background:var(--surface); color:var(--loc); font-weight:700; border-color:var(--surface); }
+
+main{ padding:12px 12px 96px; max-width:560px; margin:0 auto; }
+.block{ background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
+h2{ font-size:1.05rem; margin:0 0 10px; }
+.hint{ color:var(--muted); font-size:.85rem; margin:4px 0 10px; }
+.step-guide{ border-left:4px solid var(--loc); background:var(--loc-soft); border-radius:8px; padding:8px 12px; font-size:.9rem; margin-bottom:10px; }
+
+#reader-wrap{ position:relative; background:#000; border-radius:12px; overflow:hidden; min-height:200px; }
+#reader{ width:100%; }
+#reader video{ display:block; }
+#cam-off{ position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:#fff; text-align:center; padding:16px; }
+#reader-wrap:has(#cam-help:not([hidden])) #cam-off{ position:relative; min-height:200px; }
+#cam-help{ max-width:30em; font-size:13px; line-height:1.6; text-align:left; background:rgba(0,0,0,.55); border-radius:8px; padding:10px 12px; }
+#cam-help b{ color:#FFD98A; }
+.cam-bar{ display:flex; gap:8px; margin:8px 0 10px; }
+.cam-bar button{ flex:1; }
+
+.btn{ border:1px solid var(--line); background:var(--surface); border-radius:9px; padding:12px; font-weight:700; min-height:48px; }
+.btn.primary{ background:var(--loc); border-color:var(--loc); color:var(--on-loc); }
+.btn.danger{ color:var(--ng); }
+.btn.wide{ width:100%; }
+.btn:disabled{ opacity:.45; cursor:default; }
+.field{ width:100%; padding:12px; border:1px solid var(--line); border-radius:9px; background:var(--surface); font-size:16px; }
+.row{ display:flex; gap:8px; }
+.row .field{ flex:1; }
+label.lbl{ display:block; font-size:.85rem; color:var(--muted); margin:10px 0 4px; }
+
+.readout{ border:2px solid var(--loc); border-radius:12px; background:var(--surface); padding:12px 14px; margin-bottom:12px; }
+.ro-jan{ font-size:.8rem; color:var(--muted); }
+.ro-name{ font-size:1.1rem; font-weight:700; margin:2px 0 8px; word-break:break-all; }
+.ro-main{ display:flex; align-items:flex-end; justify-content:space-between; gap:10px; }
+.ro-count{ font-size:3rem; font-weight:700; line-height:1; color:var(--loc); }
+.ro-count small{ font-size:1rem; color:var(--muted); font-weight:400; margin-left:4px; }
+.ro-side{ text-align:right; font-size:.9rem; color:var(--muted); }
+.plus{ color:var(--warn); } .minus{ color:var(--ng); } .zero{ color:var(--ok); }
+#scan-status{ text-align:center; font-weight:700; color:var(--loc); min-height:1.5em; margin:0 0 10px; }
+#scan-status.warn{ color:var(--warn); }
+
+.stats{ display:flex; gap:8px; }
+.stat{ flex:1; background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+.stat b{ display:block; font-size:1.3rem; }
+.stat span{ font-size:.75rem; color:var(--muted); }
+
+.chips{ display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+.chip{ border:1px solid var(--line); background:var(--surface); border-radius:999px; padding:6px 12px; font-size:.85rem; }
+.chip[aria-pressed="true"]{ background:var(--loc); border-color:var(--loc); color:var(--on-loc); font-weight:700; }
+.list{ list-style:none; margin:0; padding:0; }
+.list li{ border-bottom:1px solid var(--line); }
+.list li:last-child{ border-bottom:0; }
+.item-btn{ width:100%; display:grid; grid-template-columns:1fr auto; gap:8px; text-align:left; border:0; background:none; padding:10px 2px; }
+.item-name{ font-weight:700; font-size:.95rem; word-break:break-all; }
+.item-sub{ font-size:.75rem; color:var(--muted); }
+.item-qty{ text-align:right; }
+.item-qty b{ font-size:1.25rem; display:block; }
+.item-qty span{ font-size:.75rem; }
+.who{ display:inline-block; font-size:.7rem; padding:1px 7px; border-radius:999px; background:var(--loc-soft); color:var(--loc); margin-left:4px; vertical-align:middle; font-weight:700; }
+.empty{ color:var(--muted); text-align:center; padding:20px 0; font-size:.9rem; }
+.ev-card{ width:100%; text-align:left; border:1px solid var(--line); background:var(--surface); border-radius:10px; padding:12px; margin-bottom:8px; }
+.ev-card[aria-pressed="true"]{ border:2px solid var(--loc); background:var(--loc-soft); }
+.ev-card b{ display:block; font-size:1.05rem; }
+.ev-card span{ font-size:.8rem; color:var(--muted); }
+.badge{ display:inline-block; font-size:.7rem; padding:1px 7px; border-radius:4px; background:var(--loc); color:var(--on-loc); margin-left:6px; vertical-align:middle; }
+.sum{ display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+.sum div{ border:1px solid var(--line); border-radius:10px; padding:6px 8px; text-align:center; }
+.sum b{ display:block; font-size:1.2rem; }
+.sum span{ font-size:.72rem; color:var(--muted); }
+
+nav{ position:fixed; left:0; right:0; bottom:0; z-index:9; background:var(--surface); border-top:1px solid var(--line); display:grid; grid-template-columns:repeat(4,1fr); padding-bottom:env(safe-area-inset-bottom,0px); }
+nav button{ border:0; background:none; padding:9px 0 10px; font-size:.78rem; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:2px; }
+nav button .ic{ font-size:1.25rem; line-height:1; }
+nav button[aria-current="page"]{ color:var(--loc); font-weight:700; }
+
+.modal{ position:fixed; inset:0; z-index:20; background:rgba(0,0,0,.45); display:flex; align-items:flex-end; justify-content:center; }
+.sheet{ background:var(--surface); width:100%; max-width:560px; border-radius:16px 16px 0 0; padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px)); }
+.sheet .row .btn{ flex:1; }
+.qty-step{ display:inline-block; background:var(--loc); color:var(--on-loc); border-radius:6px; padding:2px 10px; font-weight:700; font-size:.9rem; }
+.entry-figs{ display:grid; grid-template-columns:1fr 1.4fr 1fr; gap:8px; margin:10px 0 8px; }
+.fig{ border:1px solid var(--line); border-radius:10px; padding:6px 8px; text-align:center; }
+.fig span{ display:block; font-size:.75rem; color:var(--muted); }
+.fig b{ display:block; font-size:1.5rem; line-height:1.3; }
+.fig small{ display:block; font-size:.62rem; color:var(--muted); line-height:1.2; }
+.fig small:empty{ display:none; }
+.fig.input{ border:2px solid var(--loc); background:var(--loc-soft); }
+.fig.input b{ font-size:2.3rem; color:var(--loc); }
+.fig.input b.empty{ opacity:.3; }
+.keypad{ display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-bottom:8px; }
+.keypad button{ min-height:58px; font-size:1.6rem; font-weight:700; border:1px solid var(--line); border-radius:10px; background:var(--bg); touch-action:manipulation; }
+.keypad button:active{ background:var(--loc-soft); }
+.keypad button.fn{ font-size:1.1rem; color:var(--muted); }
+.entry .row .btn{ min-height:58px; }
+.entry .row .confirm{ flex:2; font-size:1.25rem; }
+.team-alert{ background:var(--warn); color:#fff; border-radius:10px; padding:10px 12px; font-weight:700; font-size:.95rem; margin:8px 0; }
+
+#toast{ position:fixed; left:50%; bottom:calc(84px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); z-index:30; background:var(--ink); color:var(--surface); padding:10px 16px; border-radius:10px; font-size:.9rem; max-width:90vw; opacity:0; pointer-events:none; transition:opacity .2s; }
+#toast.show{ opacity:1; }
+#toast.ng{ background:var(--ng); color:#fff; }
+#toast.warn{ background:var(--warn); color:#fff; }
+@media (prefers-reduced-motion: reduce){ *{ transition:none !important; } }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="head-row">
+    <span class="app-name">🎪 イベント物販ターミナル</span>
+    <button class="sync-pill" id="sync-pill" onclick="flushQueue(true)">準備中</button>
+  </div>
+  <div class="ev-name" id="ev-name">イベントを選んでください</div>
+  <div class="steps" id="steps" role="group" aria-label="作業の種類" hidden>
+    <button data-step="持ち出し" onclick="setStep('持ち出し')">① 持ち出し</button>
+    <button data-step="締め" onclick="setStep('締め')">② 締め</button>
+    <button data-step="戻し" onclick="setStep('戻し')">③ 戻し</button>
+  </div>
+  <div class="days" id="days" role="group" aria-label="締めの日" hidden></div>
+</header>
+
+<main>
+  <!-- 初期設定がない時 -->
+  <section class="view" id="view-nosetup" hidden>
+    <div class="block">
+      <h2>初期設定がまだです</h2>
+      <p class="hint">この画面は棚卸アプリと同じ接続設定（URL・合言葉・担当者）を使います。先に棚卸アプリで初期設定をしてから開き直してください。</p>
+      <a class="btn primary wide" style="display:block;text-align:center;text-decoration:none" href="./">棚卸アプリを開く</a>
+    </div>
+  </section>
+
+  <!-- イベントの選択・作成 -->
+  <section class="view" id="view-events" hidden>
+    <div class="block">
+      <h2>イベントを選ぶ</h2>
+      <p class="hint">これから作業するイベントをタップしてください。終了したイベントは表示されません。</p>
+      <div id="ev-list"></div>
+      <button class="btn wide" onclick="loadEvents(true)">一覧を読み込み直す</button>
+    </div>
+    <div class="block">
+      <h2>新しいイベントを作る</h2>
+      <label class="lbl" for="new-name">イベント名</label>
+      <input class="field" id="new-name" type="text" placeholder="例：〇〇まつり">
+      <div class="row">
+        <div style="flex:1"><label class="lbl" for="new-start">開始日</label><input class="field" id="new-start" type="date"></div>
+        <div style="flex:1"><label class="lbl" for="new-end">終了日</label><input class="field" id="new-end" type="date"></div>
+      </div>
+      <p class="hint">1日だけのイベントは、開始日と終了日を同じ日にしてください。スマレジの売上を特定のレジ端末だけで数えたい時は、スプレッドシートの「イベント」シートの「端末ID」に入れてください（空欄ならその日の売上すべて）。</p>
+      <button class="btn primary wide" onclick="createEvent()">作成してこのイベントを選ぶ</button>
+    </div>
+  </section>
+
+  <!-- スキャン -->
+  <section class="view" id="view-scan" hidden>
+    <div class="step-guide" id="step-guide"></div>
+    <div id="reader-wrap">
+      <div id="reader"></div>
+      <div id="cam-off">
+        <div>カメラは停止中です</div>
+        <button class="btn primary" onclick="startCamera()">カメラを起動</button>
+        <div id="cam-help" hidden></div>
+      </div>
+    </div>
+    <div class="cam-bar">
+      <button class="btn" id="cam-toggle" onclick="toggleCamera()">カメラを停止</button>
+      <button class="btn" onclick="cycleCamera()">レンズを切り替え</button>
+    </div>
+    <p id="scan-status" role="status">バーコードを枠内に合わせてください</p>
+    <div class="row" style="margin-bottom:12px">
+      <input class="field" id="manual-code" inputmode="numeric" autocomplete="off" placeholder="JANを手入力（外付けスキャナーもここ）" enterkeyhint="done">
+      <button class="btn" onclick="submitManual()">読込</button>
+    </div>
+    <div class="readout" id="readout" hidden>
+      <div class="ro-jan num" id="ro-jan"></div>
+      <div class="ro-name" id="ro-name"></div>
+      <div class="ro-main">
+        <div class="ro-count num"><span id="ro-count">0</span><small>個</small></div>
+        <div class="ro-side num" id="ro-side"></div>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat"><b class="num" id="st-done">0</b><span id="st-done-lbl">記録した品目</span></div>
+      <div class="stat"><b class="num" id="st-left">0</b><span id="st-left-lbl">まだの品目</span></div>
+      <div class="stat"><b class="num" id="st-qty">0</b><span id="st-qty-lbl">個数の合計</span></div>
+    </div>
+  </section>
+
+  <!-- 一覧 -->
+  <section class="view" id="view-list" hidden>
+    <div class="block">
+      <h2 id="list-title">一覧</h2>
+      <div class="sum" id="list-sum"></div>
+      <div style="height:10px"></div>
+      <div class="chips" role="group" aria-label="絞り込み">
+        <button class="chip" data-filter="all" onclick="setFilter('all')">すべて</button>
+        <button class="chip" data-filter="todo" onclick="setFilter('todo')">まだ</button>
+        <button class="chip" data-filter="diff" onclick="setFilter('diff')">差異あり</button>
+      </div>
+      <ul class="list" id="item-list"></ul>
+      <p class="hint" id="sales-note"></p>
+    </div>
+    <div class="block" id="box-sales" hidden>
+      <h2>スマレジの売上を取り込む</h2>
+      <p class="hint">締めの前に、スマレジ管理画面「取引履歴 → 取引履歴一覧」でイベントの日を検索して「CSVダウンロード」したファイルを選んでください。見込み残（持ち出し数 − 売れた数）が計算され、差異が分かります。同じ取引は二重に入りません。</p>
+      <input type="file" id="csv-file" accept=".csv,text/csv" class="field">
+      <div style="height:8px"></div>
+      <button class="btn wide" onclick="importSales()">取り込む</button>
+    </div>
+    <div class="block" id="box-zero" hidden>
+      <h2 id="zero-title">数えていない商品を0個で記録</h2>
+      <p class="hint" id="zero-hint"></p>
+      <button class="btn primary wide" onclick="recordZeros()" id="zero-btn">0個として記録</button>
+    </div>
+    <div class="block" id="box-finish" hidden>
+      <h2>イベントを終了する</h2>
+      <p class="hint">すべて倉庫に戻したら押してください。終了したイベントには記録できなくなります（スプレッドシートの「イベント」シートで状態を「開催中」に戻すと再開できます）。</p>
+      <button class="btn danger wide" onclick="finishEvent()">このイベントを終了する</button>
+    </div>
+  </section>
+
+  <!-- 設定 -->
+  <section class="view" id="view-settings" hidden>
+    <div class="block">
+      <h2>今のイベント</h2>
+      <p class="hint" id="cur-event"></p>
+      <button class="btn wide" onclick="changeEvent()">別のイベントを選ぶ</button>
+    </div>
+    <div class="block">
+      <h2>使用するカメラ</h2>
+      <select class="field" id="set-camera" onchange="saveCamera()">
+        <option value="">自動（望遠・超広角を避けて背面カメラを選ぶ）</option>
+      </select>
+      <div style="height:8px"></div>
+      <button class="btn wide" onclick="loadCameraList(true)">カメラ一覧を読み込み直す</button>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:12px">
+        <input type="checkbox" id="set-sound" onchange="saveOptions()"> 読み取り音とバイブ
+      </label>
+    </div>
+    <div class="block">
+      <h2>商品データ・接続</h2>
+      <p class="hint" id="conn-info"></p>
+      <button class="btn wide" onclick="syncMaster(true)">商品データを再取得</button>
+      <div style="height:8px"></div>
+      <a class="btn wide" style="display:block;text-align:center;text-decoration:none" href="./">月末の棚卸アプリへ（別の画面）</a>
+    </div>
+  </section>
+</main>
+
+<nav id="nav" hidden>
+  <button data-view="scan" onclick="showView('scan')"><span class="ic">▣</span>スキャン</button>
+  <button data-view="list" onclick="showView('list')"><span class="ic">≡</span>一覧</button>
+  <button data-view="events" onclick="changeEvent()"><span class="ic">🎪</span>イベント</button>
+  <button data-view="settings" onclick="showView('settings')"><span class="ic">⚙</span>設定</button>
+</nav>
+
+<!-- 数量入力（テンキー） -->
+<div class="modal" id="qty-modal" hidden>
+  <div class="sheet entry" role="dialog" aria-modal="true" aria-labelledby="qty-name">
+    <div><span class="qty-step" id="qty-step"></span> <span class="ro-jan num" id="qty-jan"></span></div>
+    <div class="ro-name" id="qty-name" style="margin-bottom:0"></div>
+    <div class="team-alert" id="qty-team" hidden></div>
+    <div class="entry-figs">
+      <div class="fig"><span id="qty-ref-lbl">参考</span><b class="num" id="qty-ref">-</b><small id="qty-ref-note"></small></div>
+      <div class="fig input"><span id="qty-input-lbl">数量</span><b class="num" id="qty-display">0</b></div>
+      <div class="fig"><span>差異</span><b class="num" id="qty-diff">-</b></div>
+    </div>
+    <div class="keypad" id="keypad">
+      <button>7</button><button>8</button><button>9</button>
+      <button>4</button><button>5</button><button>6</button>
+      <button>1</button><button>2</button><button>3</button>
+      <button class="fn" data-k="C">クリア</button><button>0</button><button class="fn" data-k="BS" aria-label="1文字消す">⌫</button>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="closeQty()">やめる</button>
+      <button class="btn primary confirm" onclick="applyQty()">確定</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/* ========== 保存まわり（接続設定と商品データは棚卸アプリと共通、イベントの作業データは別） ========== */
+const LS = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){ toast('端末への保存に失敗しました','ng'); } }
+};
+const makeId = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+const STEPS = ['持ち出し','締め','戻し'];
+
+let settings = LS.get('tana_settings', { url:'', token:'', staff:'', cooldown:1.5, sound:true, cameraId:'' });
+let master   = LS.get('tana_master', { updatedAt:null, items:{} });
+let state    = LS.get('ev_state', { eventId:'', step:'持ち出し', day:'' });
+let queue    = LS.get('ev_queue', []);          // 未送信の記録
+let local    = LS.get('ev_local', {});          // 自分が確定した数（送信前でもすぐ表示するため）
+let events   = LS.get('ev_events', []);
+let status   = LS.get('ev_status', { eventId:'', items:{}, at:null, salesNote:'' });
+const saveState = () => LS.set('ev_state', state);
+const saveQueue = () => { LS.set('ev_queue', queue); renderPill(); };
+const curEvent = () => events.find(e => e.id === state.eventId) || null;
+const recKey = (eventId, kind, day, jan) => [eventId, kind, kind === '締め' ? day : '', jan].join('|');
+
+/* ========== 通知・音 ========== */
+let toastTimer;
+function toast(msg, kind=''){
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = 'show ' + kind;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = '', 2800);
+}
+let audioCtx = null;
+function unlockAudio(){
+  if(!audioCtx){ try{ audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }catch(e){} }
+  if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+}
+document.addEventListener('pointerdown', unlockAudio, { passive:true });
+function beep(kind){
+  if(!settings.sound) return;
+  try{
+    unlockAudio(); if(!audioCtx) return;
+    const tones = kind === 'ng' ? [[400,.12],[300,.18]] : kind === 'dup' ? [[880,.09],[880,.09]] : [[1250,.08]];
+    let t = audioCtx.currentTime;
+    tones.forEach(([f,d]) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = kind === 'ng' ? 'square' : 'sine';
+      o.frequency.value = f; g.gain.value = .12;
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(t); o.stop(t + d); t += d + .03;
+    });
+    if(navigator.vibrate) navigator.vibrate(kind === 'ok' ? 60 : [80,60,80]);
+  }catch(e){}
+}
+
+/* ========== 通信 ========== */
+async function api(method, params, body){
+  if(!settings.url) throw new Error('URLが未設定です');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 25000);
+  try{
+    let res;
+    if(method === 'GET'){
+      const q = new URLSearchParams({ ...params, token:settings.token }).toString();
+      res = await fetch(`${settings.url}?${q}`, { signal:ctrl.signal });
+    }else{
+      res = await fetch(settings.url, { method:'POST', headers:{ 'Content-Type':'text/plain;charset=utf-8' },
+        body:JSON.stringify({ ...body, token:settings.token }), signal:ctrl.signal });
+    }
+    const data = await res.json();
+    if(data.status === 'error') throw new Error(data.message || 'サーバーでエラーが起きました');
+    return data;
+  }finally{ clearTimeout(timer); }
+}
+
+async function syncMaster(manual){
+  try{
+    const data = await api('GET', { action:'master' });
+    const items = {};
+    // 棚卸アプリと同じ形で保存する（共通の保存場所なので、帳簿在庫の情報を消さないように）
+    (data.items || []).forEach(it => {
+      const x = { name:it.name, warehouse:Number(it.warehouse)||0, store:Number(it.store)||0 };
+      if(it.total !== undefined && it.total !== null && it.total !== '') x.total = Number(it.total)||0;
+      items[String(it.jan).trim()] = x;
+    });
+    master = { updatedAt:new Date().toISOString(), items };
+    LS.set('tana_master', master);
+    if(manual) toast(`商品データを取得しました（${Object.keys(items).length}件）`);
+  }catch(e){ if(manual || !master.updatedAt) toast('商品データを取得できません：' + e.message, 'ng'); }
+  renderAll();
+}
+
+async function loadEvents(manual){
+  try{
+    const d = await api('GET', { action:'events' });
+    events = (d.events || []).filter(e => e.status !== '終了' || e.id === state.eventId);
+    LS.set('ev_events', events);
+    if(manual) toast('イベント一覧を読み込みました');
+  }catch(e){ if(manual) toast('イベント一覧を読み込めません：' + e.message, 'ng'); }
+  renderEvents(); renderHeader();
+}
+
+let pulling = false;
+async function pullStatus(){
+  if(pulling || !state.eventId || !settings.url || !navigator.onLine) return;
+  pulling = true;
+  try{
+    const d = await api('GET', { action:'event_status', eventId:state.eventId });
+    applyStatus(d);
+  }catch(e){}finally{ pulling = false; }
+}
+function applyStatus(d){
+  if(!d || !d.event || d.event.id !== state.eventId) return;
+  status = { eventId:d.event.id, items:d.items || {}, at:d.updatedAt || new Date().toISOString(), salesNote:d.salesNote || '' };
+  LS.set('ev_status', status);
+  const i = events.findIndex(e => e.id === d.event.id);
+  if(i >= 0){ events[i] = d.event; LS.set('ev_events', events); }
+  // サーバーに届いた自分の記録は、ローカルの控えから消す
+  Object.keys(local).forEach(k => { if(!queue.some(q => recKey(q.eventId, q.kind, q.day, q.jan) === k) && local[k].sent) delete local[k]; });
+  LS.set('ev_local', local);
+  renderAll();
+}
+setInterval(() => { if(!document.hidden && !flushing) pullStatus(); }, 20000);
+
+/* ========== 送信キュー（確定ごとに自動送信・圏外でも消えない） ========== */
+let flushing = false, flushTimer, lastError = 0;
+function enqueue(kind, jan, qty){
+  const rec = { id:makeId(), eventId:state.eventId, kind, day: kind === '締め' ? state.day : '', jan, name: master.items[jan] ? master.items[jan].name : '', qty };
+  queue.push(rec); saveQueue();
+  local[recKey(rec.eventId, kind, rec.day, jan)] = { qty, staff:settings.staff, time:new Date().toISOString(), mine:true };
+  LS.set('ev_local', local);
+  clearTimeout(flushTimer);
+  flushTimer = setTimeout(() => flushQueue(), 1500);
+}
+async function flushQueue(manual){
+  if(flushing) return;
+  if(!queue.length){ if(manual){ toast('未送信のデータはありません'); pullStatus(); } return; }
+  if(!navigator.onLine){ if(manual) toast('オフラインです。電波のある場所で自動送信されます','warn'); return; }
+  flushing = true; renderPill();
+  try{
+    while(queue.length){
+      const evId = queue[0].eventId;
+      const batch = queue.filter(q => q.eventId === evId).slice(0, 100);
+      const d = await api('POST', null, { action:'event_submit', eventId:evId, staff:settings.staff, records:batch });
+      queue = queue.filter(q => !batch.includes(q)); saveQueue();
+      batch.forEach(r => { const k = recKey(r.eventId, r.kind, r.day, r.jan); if(local[k]) local[k].sent = true; });
+      LS.set('ev_local', local);
+      if(d.sheet) toast(d.sheet, 'warn');
+      if(evId === state.eventId) applyStatus(d);
+    }
+    if(manual) toast('送信しました');
+  }catch(e){
+    if(manual || Date.now() - lastError > 60000) toast('送信できませんでした。自動で再送します：' + e.message, 'ng');
+    lastError = Date.now();
+  }finally{ flushing = false; renderPill(); }
+}
+window.addEventListener('online', () => flushQueue());
+setInterval(() => { if(queue.length) flushQueue(); }, 30000);
+
+/* ========== 数の計算 ========== */
+// 記録の最新値（自分の未送信 → サーバーの順）
+function rec(jan, kind, day){
+  const l = local[recKey(state.eventId, kind, day, jan)];
+  if(l) return l;
+  const it = status.items[jan];
+  if(!it) return null;
+  const r = kind === '持ち出し' ? it.out : kind === '戻し' ? it.ret : (it.closes || {})[day];
+  return r ? { qty:r.qty, staff:r.staff, time:r.time, mine:r.staff === settings.staff } : null;
+}
+const salesOf = (jan, day) => { const it = status.items[jan]; return it && it.sales && it.sales[day] ? it.sales[day] : 0; };
+// 締めの見込み残 ＝ 前日の締め残（初日は持ち出し数）− その日の売上数
+function expectFor(jan, day){
+  const ev = curEvent(); if(!ev) return null;
+  const out = rec(jan, '持ち出し');
+  if(!out) return null;
+  let prev = out.qty;
+  for(const d of ev.days){
+    const e = prev - salesOf(jan, d);
+    if(d === day) return e;
+    const c = rec(jan, '締め', d);
+    prev = c ? c.qty : e;
+  }
+  return null;
+}
+// 戻しの比較対象 ＝ 最後に数えた締め残（締めが無ければ見込み残）
+function lastCloseFor(jan){
+  const ev = curEvent(); if(!ev) return null;
+  for(let i = ev.days.length - 1; i >= 0; i--){ const c = rec(jan, '締め', ev.days[i]); if(c) return { qty:c.qty, label:'最後の締め残' }; }
+  const e = expectFor(jan, ev.days[ev.days.length - 1]);
+  return e === null ? null : { qty:e, label:'見込み残' };
+}
+// 持ち出した商品の一覧（持ち出しの工程では、自分が触った商品も含む）
+function eventJans(){
+  const set = new Set(Object.keys(status.items).filter(j => rec(j, '持ち出し')));
+  Object.keys(local).forEach(k => { const [ev, kind, , jan] = k.split('|'); if(ev === state.eventId && kind === '持ち出し') set.add(jan); });
+  return [...set];
+}
+// 工程ごとの「参考の数」（差異の基準）
+function refFor(jan){
+  if(state.step === '締め'){ const e = expectFor(jan, state.day); return e === null ? null : { qty:e, label:'見込み残', note:`持ち出し${rec(jan,'持ち出し') ? rec(jan,'持ち出し').qty : 0}・売上${salesOf(jan, state.day)}` }; }
+  if(state.step === '戻し'){ const l = lastCloseFor(jan); return l ? { qty:l.qty, label:l.label, note:'' } : null; }
+  return null;
+}
+
+/* ========== 読み取り ========== */
+let currentJan = null, lastCode = '', lastTime = 0, lastSource = '';
+function validCheckDigit(code){
+  if(!/^\d+$/.test(code) || ![8, 12, 13].includes(code.length)) return true;
+  const digits = code.split('').map(Number);
+  const check = digits.pop();
+  let sum = 0;
+  digits.reverse().forEach((d, i) => sum += d * (i % 2 === 0 ? 3 : 1));
+  return (10 - sum % 10) % 10 === check;
+}
+let statusTimer;
+function setScanStatus(msg, warn){
+  const el = document.getElementById('scan-status');
+  el.textContent = msg; el.classList.toggle('warn', !!warn);
+  clearTimeout(statusTimer);
+  if(warn) statusTimer = setTimeout(() => setScanStatus('バーコードを枠内に合わせてください'), 2500);
+}
+function handleCode(raw, source){
+  const jan = String(raw || '').replace(/\s/g, '');
+  if(!jan || !state.eventId) return;
+  if(!document.getElementById('qty-modal').hidden) return;
+  const now = Date.now();
+  if(source === 'camera' && jan === lastCode && now - lastTime < settings.cooldown * 1000) return;
+  if(!validCheckDigit(jan)){ if(source === 'manual') toast('JANの桁が正しくありません','warn'); return; }
+  if(!master.items[jan]){
+    if(source === 'manual') toast(`商品マスタに無いJANです（${jan}）`,'warn'); else setScanStatus('読み取り中…正しいバーコードに合わせてください', true);
+    return;
+  }
+  // 締め・戻しは、このイベントで持ち出した商品だけ
+  if(state.step !== '持ち出し' && !rec(jan, '持ち出し')){
+    lastCode = jan; lastTime = now;
+    beep('ng');
+    setScanStatus(`「${master.items[jan].name}」はこのイベントで持ち出していません`, true);
+    toast('持ち出していない商品です。持ち出しの記録漏れなら「① 持ち出し」で先に記録してください','warn');
+    return;
+  }
+  lastCode = jan; lastTime = now; lastSource = source;
+  const done = rec(jan, state.step, state.day);
+  beep(done && !done.mine ? 'dup' : 'ok');
+  pauseCamera();
+  currentJan = jan;
+  renderReadout();
+  openQty(jan);
+}
+function submitManual(){
+  const el = document.getElementById('manual-code');
+  handleCode(el.value, 'manual'); el.value = '';
+}
+document.getElementById('manual-code').addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); submitManual(); } });
+
+/* ========== 数量入力 ========== */
+const INPUT_LABEL = { '持ち出し':'持ち出す数', '締め':'今ある数（残数）', '戻し':'倉庫に戻す数' };
+let qtyJan = null, qtyBuf = '';
+function openQty(jan){
+  qtyJan = jan; qtyBuf = '';
+  document.getElementById('qty-step').textContent = state.step === '締め' ? `締め ${dayLabel(state.day)}` : state.step;
+  document.getElementById('qty-jan').textContent = jan;
+  document.getElementById('qty-name').textContent = master.items[jan] ? master.items[jan].name : jan;
+  document.getElementById('qty-input-lbl').textContent = INPUT_LABEL[state.step];
+  const prev = rec(jan, state.step, state.day);
+  const al = document.getElementById('qty-team');
+  al.hidden = !prev;
+  if(prev) al.textContent = `${prev.mine ? '自分' : prev.staff + 'さん'}が ${prev.qty}個 で記録済みです。数え直した時だけ入力してください（上書きします）`;
+  renderQty();
+  document.getElementById('qty-modal').hidden = false;
+  if(document.activeElement) document.activeElement.blur();
+}
+function renderQty(){
+  const ref = refFor(qtyJan);
+  document.getElementById('qty-ref-lbl').textContent = ref ? ref.label : (state.step === '持ち出し' ? '前回の記録' : '参考');
+  const prev = state.step === '持ち出し' ? rec(qtyJan, '持ち出し') : null;
+  document.getElementById('qty-ref').textContent = ref ? ref.qty : prev ? prev.qty : '-';
+  document.getElementById('qty-ref-note').textContent = ref ? ref.note : '';
+  const v = qtyBuf === '' ? null : Number(qtyBuf);
+  const disp = document.getElementById('qty-display');
+  disp.textContent = v === null ? '0' : v; disp.classList.toggle('empty', v === null);
+  const d = document.getElementById('qty-diff');
+  if(v === null || !ref){ d.textContent = '-'; d.className = 'num'; }
+  else{ const diff = v - ref.qty; d.textContent = diff > 0 ? `+${diff}` : diff; d.className = 'num ' + (diff > 0 ? 'plus' : diff < 0 ? 'minus' : 'zero'); }
+}
+function keyIn(k){
+  if(k === 'C') qtyBuf = '';
+  else if(k === 'BS') qtyBuf = qtyBuf.slice(0, -1);
+  else if(qtyBuf.length < 6) qtyBuf = (qtyBuf === '0' ? '' : qtyBuf) + k;
+  renderQty();
+}
+document.getElementById('keypad').addEventListener('click', e => { const b = e.target.closest('button'); if(b) keyIn(b.dataset.k || b.textContent.trim()); });
+function applyQty(){
+  if(qtyBuf === ''){ toast('数を入力してください','warn'); return; }
+  const v = Number(qtyBuf);
+  enqueue(state.step, qtyJan, v);
+  const ref = refFor(qtyJan);
+  const nm = master.items[qtyJan] ? master.items[qtyJan].name : qtyJan;
+  if(ref && v !== ref.qty) toast(`${nm}：${v}個（差異 ${v - ref.qty > 0 ? '+' : ''}${v - ref.qty}）で記録しました`, 'warn');
+  else toast(`${nm}：${v}個で記録しました`);
+  currentJan = qtyJan;
+  closeQty();
+  renderAll();
+}
+function closeQty(){
+  document.getElementById('qty-modal').hidden = true;
+  qtyJan = null;
+  if(currentView === 'scan'){
+    lastTime = Date.now();
+    setScanStatus('バーコードを枠内に合わせてください');
+    resumeCamera();
+    if(lastSource === 'manual') document.getElementById('manual-code').focus();
+  }
+}
+document.addEventListener('keydown', e => {
+  if(document.getElementById('qty-modal').hidden) return;
+  if(/^[0-9]$/.test(e.key)) keyIn(e.key);
+  else if(e.key === 'Backspace') keyIn('BS');
+  else if(e.key === 'Enter') applyQty();
+  else if(e.key === 'Escape') closeQty();
+  else return;
+  e.preventDefault();
+});
+
+/* ========== カメラ（棚卸アプリと同じ仕組み） ========== */
+let scanner = null, camState = 'off';
+const UA = navigator.userAgent;
+const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+const IN_APP = /Slack|Line\/|FBAN|FBAV|Instagram|Twitter|MicroMessenger|KAKAOTALK/i.test(UA);
+const IOS_BROWSER = /CriOS/.test(UA) ? 'Chrome' : /FxiOS/.test(UA) ? 'Firefox' : /EdgiOS/.test(UA) ? 'Edge' : 'Safari';
+function showCamHelp(html){ const el = document.getElementById('cam-help'); el.innerHTML = html || ''; el.hidden = !html; }
+function cameraHelp(err){
+  const s = String(err && (err.name || err.message) || err || '');
+  const name = (s.match(/NotAllowedError|PermissionDeniedError|NotFoundError|DevicesNotFoundError|NotReadableError|TrackStartError|OverconstrainedError|SecurityError|AbortError/) || [''])[0];
+  if(IN_APP) return '<b>アプリ内のブラウザ（Slackなど）ではカメラを使えません。</b><br>メニューから「Safariで開く」「ブラウザで開く」を選んで開き直してください。';
+  if(!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+    return '<b>このブラウザではカメラを使えません。</b><br>' + (IS_IOS ? 'iPhoneの<b>Safari</b>で開いてください。' : 'ChromeまたはSafariの最新版で開いてください。');
+  if(/NotAllowed|PermissionDenied|SecurityError/.test(name)){
+    if(IS_IOS && IOS_BROWSER !== 'Safari') return `<b>カメラの使用が許可されていません。</b><br>①「設定」アプリ →「${IOS_BROWSER}」→「カメラ」をオン ② ページを再読み込み ③「許可」を押す`;
+    if(IS_IOS) return '<b>カメラの使用が許可されていません。</b><br>アドレスバー左の「ぁあ」→「Webサイトの設定」→「カメラ」を「許可」にして、再読み込みしてください。';
+    return '<b>カメラの使用が許可されていません。</b><br>アドレスバーの鍵マークからカメラを「許可」にして、再読み込みしてください。';
+  }
+  if(/NotFound|DevicesNotFound|Overconstrained/.test(name)) return '<b>使えるカメラが見つかりません。</b><br>設定の「カメラ」を「自動」に戻してください。';
+  if(/NotReadable|TrackStart|AbortError/.test(name)) return '<b>カメラを開けませんでした。</b><br>ほかのアプリを閉じてから、もう一度「カメラを起動」を押してください。';
+  return `<b>カメラを起動できませんでした。</b><br>ページを再読み込みしてください。${IS_IOS ? '<br>iPhoneでは<b>Safari</b>が確実です。' : ''}`;
+}
+function escapeHtml(t){ return String(t).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])); }
+let startPromise = null;
+function startCamera(){
+  if(startPromise) return startPromise;
+  if(camState !== 'off') return Promise.resolve();
+  startPromise = startCameraInner().finally(() => { startPromise = null; });
+  return startPromise;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const errText = e => String(e && (e.name || e.message) || e || '');
+async function startScanner(cam, config, onRead){
+  try{ await scanner.start(cam, config, onRead); }
+  catch(err){
+    if(/NotAllowed|PermissionDenied|SecurityError/.test(errText(err))) throw err;
+    try{ if(scanner.isScanning) await scanner.stop(); }catch(e){}
+    await sleep(600);
+    await scanner.start(cam, config, onRead);
+  }
+}
+async function startCameraInner(){
+  if(camState !== 'off') return;
+  if(typeof Html5Qrcode === 'undefined'){ toast('読み取り部品を読み込めませんでした。通信を確認してください','ng'); return; }
+  if(IN_APP || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ showCamHelp(cameraHelp(null)); renderCam(); return; }
+  showCamHelp('');
+  try{
+    if(!scanner){
+      scanner = new Html5Qrcode('reader', {
+        formatsToSupport:[ Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8, Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.CODE_128 ],
+        experimentalFeatures:{ useBarCodeDetectorIfSupported:true }, verbose:false
+      });
+    }
+    camState = 'starting';
+    const config = { fps:20, qrbox:(w, h) => ({ width:Math.min(320, Math.floor(w * .85)), height:Math.min(130, Math.floor(h * .45)) }) };
+    const onRead = text => handleCode(text, 'camera');
+    let camId = settings.cameraId || autoCameraId;
+    try{ await startScanner(camId ? camId : { facingMode:'environment' }, config, onRead); }
+    catch(err){
+      if(!camId || /NotAllowed|PermissionDenied|SecurityError/.test(errText(err))) throw err;
+      toast('選んだカメラが見つからないため、背面カメラで起動しました','warn');
+      settings.cameraId = ''; LS.set('tana_settings', settings); camId = '';
+      await startScanner({ facingMode:'environment' }, config, onRead);
+    }
+    camState = 'on'; activeCamId = camId;
+    try{ await scanner.applyVideoConstraints({ advanced:[{ focusMode:'continuous' }] }); }catch(e){}
+    if(!cameras.length){
+      await loadCameraList(false);
+      if(!IS_IOS && !settings.cameraId && autoCameraId && autoCameraId !== activeCamId){
+        try{ await scanner.stop(); }catch(e){}
+        camState = 'off'; renderCam(); await sleep(300);
+        return startCameraInner();
+      }
+    }
+  }catch(e){
+    camState = 'off';
+    const detail = errText(e).slice(0, 120);
+    showCamHelp(cameraHelp(e) + (detail ? `<br><small>（エラー内容：${escapeHtml(detail)}）</small>` : ''));
+    toast('カメラを起動できません。下の案内を確認してください','ng');
+  }
+  renderCam();
+}
+let cameras = [], autoCameraId = '', activeCamId = '';
+const BAD_LENS = /tele|望遠|ultra|超広角|front|前面|インカメ|facing front/i;
+const BACK_LENS = /back|rear|背面|environment|facing back/i;
+async function loadCameraList(manual){
+  try{
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    cameras = devs.filter(d => d.kind === 'videoinput').map(d => ({ id:d.deviceId, label:d.label }));
+    if(!cameras.length || cameras.every(c => !c.label)) cameras = await Html5Qrcode.getCameras();
+  }catch(e){ cameras = []; if(manual) toast('カメラ一覧を取得できません。カメラの使用を許可してください','ng'); return; }
+  const back = cameras.filter(c => BACK_LENS.test(c.label));
+  const good = (back.length ? back : cameras).filter(c => !BAD_LENS.test(c.label));
+  good.sort((a, b) => (/camera2 0\b/.test(b.label) ? 1 : 0) - (/camera2 0\b/.test(a.label) ? 1 : 0));
+  autoCameraId = (good[0] || back[0] || cameras[0] || {}).id || '';
+  renderCameraSelect();
+  if(manual) toast(`カメラを${cameras.length}台見つけました`);
+}
+function renderCameraSelect(){
+  const sel = document.getElementById('set-camera');
+  sel.replaceChildren(new Option('自動（望遠・超広角を避けて背面カメラを選ぶ）', ''));
+  cameras.forEach((c, i) => sel.append(new Option(c.label || `カメラ ${i + 1}`, c.id)));
+  sel.value = cameras.some(c => c.id === settings.cameraId) ? settings.cameraId : '';
+}
+function saveCamera(){ settings.cameraId = document.getElementById('set-camera').value; LS.set('tana_settings', settings); toast('カメラを変更しました'); }
+async function cycleCamera(){
+  if(!cameras.length) await loadCameraList(true);
+  if(cameras.length < 2){ toast('切り替えられるカメラがありません','warn'); return; }
+  const list = cameras.filter(c => !/front|前面|facing front/i.test(c.label));
+  const pool = list.length >= 2 ? list : cameras;
+  const next = pool[(pool.findIndex(c => c.id === activeCamId) + 1) % pool.length];
+  settings.cameraId = next.id; LS.set('tana_settings', settings);
+  await stopCamera(); await startCamera();
+  toast(`${next.label || 'カメラ'} に切り替えました`);
+}
+async function stopCamera(){
+  if(startPromise){ try{ await startPromise; }catch(e){} }
+  if(scanner && camState !== 'off'){ try{ await scanner.stop(); }catch(e){} }
+  camState = 'off'; renderCam();
+}
+function pauseCamera(){ if(camState === 'on'){ try{ scanner.pause(true); camState = 'paused'; }catch(e){} } }
+function resumeCamera(){ if(camState === 'paused'){ try{ scanner.resume(); camState = 'on'; }catch(e){} } }
+function toggleCamera(){ camState === 'off' ? startCamera() : stopCamera(); }
+function renderCam(){
+  document.getElementById('cam-off').hidden = camState !== 'off';
+  document.getElementById('cam-toggle').textContent = camState === 'off' ? 'カメラを起動' : 'カメラを停止';
+}
+document.addEventListener('visibilitychange', () => {
+  if(document.hidden){ if(!startPromise) stopCamera(); }
+  else{ pullStatus(); if(currentView === 'scan' && state.eventId) startCamera(); }
+});
+
+/* ========== 画面 ========== */
+let currentView = 'events', listFilter = 'all';
+function showView(v){
+  if((v === 'scan' || v === 'list') && !curEvent()) v = 'events';
+  currentView = v;
+  document.querySelectorAll('.view').forEach(s => s.hidden = s.id !== 'view-' + v);
+  document.querySelectorAll('nav button').forEach(b => b.dataset.view === v ? b.setAttribute('aria-current','page') : b.removeAttribute('aria-current'));
+  document.getElementById('nav').hidden = v === 'nosetup';
+  if(v === 'scan') startCamera(); else stopCamera();
+  renderAll();
+  window.scrollTo(0, 0);
+}
+const dayLabel = d => { const ev = curEvent(); const i = ev ? ev.days.indexOf(d) : -1; return `${i >= 0 ? (i + 1) + '日目 ' : ''}${String(d).slice(5).replace('-', '/')}`; };
+function todayStr(){ const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; }
+function defaultDay(ev){ const t = todayStr(); return ev.days.includes(t) ? t : (t < ev.days[0] ? ev.days[0] : ev.days[ev.days.length - 1]); }
+
+function setStep(step){
+  if(!STEPS.includes(step)) return;
+  state.step = step;
+  const ev = curEvent();
+  if(step === '締め' && ev && !ev.days.includes(state.day)) state.day = defaultDay(ev);
+  saveState();
+  renderHeader(); renderAll();
+}
+function setDay(d){ state.day = d; saveState(); renderHeader(); renderAll(); }
+function selectEvent(id){
+  const ev = events.find(e => e.id === id); if(!ev) return;
+  if(state.eventId && state.eventId !== id && !confirm(`「${ev.name}」に切り替えますか？\n（今のイベントの記録はそのまま残ります）`)) return;
+  state.eventId = id;
+  state.step = ev.status === '準備中' ? '持ち出し' : (state.step || '持ち出し');
+  state.day = defaultDay(ev);
+  saveState();
+  status = { eventId:id, items:{}, at:null, salesNote:'' }; LS.set('ev_status', status);
+  currentJan = null;
+  renderHeader();
+  showView('scan');
+  pullStatus();
+  toast(`「${ev.name}」を選びました。上の「${state.step}」を確認してから作業してください`);
+}
+function changeEvent(){ loadEvents(false); showView('events'); }
+
+function renderHeader(){
+  const ev = curEvent();
+  document.documentElement.dataset.step = ev ? state.step : '';
+  const nm = document.getElementById('ev-name');
+  if(ev){
+    nm.textContent = ev.name;
+    const sm = document.createElement('small');
+    sm.textContent = `${ev.start.slice(5).replace('-','/')}${ev.end !== ev.start ? '〜' + ev.end.slice(5).replace('-','/') : ''}　${ev.status}`;
+    nm.append(sm);
+  }else nm.textContent = 'イベントを選んでください';
+  document.getElementById('steps').hidden = !ev;
+  document.querySelectorAll('#steps button').forEach(b => b.setAttribute('aria-pressed', b.dataset.step === state.step));
+  const days = document.getElementById('days');
+  days.hidden = !ev || state.step !== '締め';
+  days.replaceChildren();
+  if(ev && state.step === '締め') ev.days.forEach(d => {
+    const b = document.createElement('button');
+    b.textContent = `締め ${dayLabel(d)}`; b.setAttribute('aria-pressed', d === state.day);
+    b.onclick = () => setDay(d); days.append(b);
+  });
+}
+
+const GUIDE = {
+  '持ち出し':'① <b>持ち出し</b>：倉庫からイベントに持っていく商品を読み、<b>持ち出す数</b>を入力します。持ち出しは1回だけ。数え直した時は同じ商品を読んで入力し直すと上書きされます。',
+  '締め':'② <b>締め</b>：その日の販売が終わったら、残っている商品を読んで<b>今ある数</b>を入力します。見込み残（持ち出し数 − 売れた数）との差異が出ます。先に一覧画面からスマレジの売上CSVを取り込むと、見込み残が正しく出ます。',
+  '戻し':'③ <b>戻し</b>：イベントが終わったら、倉庫に戻す商品を読んで<b>戻す数</b>を入力します。最後の締め残との差異が出ます。全部戻したら一覧画面から「イベントを終了」。'
+};
+function renderReadout(){
+  const box = document.getElementById('readout');
+  if(!currentJan || !curEvent()){ box.hidden = true; return; }
+  const r = rec(currentJan, state.step, state.day);
+  if(!r){ box.hidden = true; return; }
+  box.hidden = false;
+  document.getElementById('ro-jan').textContent = `${state.step === '締め' ? '締め ' + dayLabel(state.day) : state.step}　${currentJan}`;
+  document.getElementById('ro-name').textContent = master.items[currentJan] ? master.items[currentJan].name : currentJan;
+  document.getElementById('ro-count').textContent = r.qty;
+  const side = document.getElementById('ro-side'); side.replaceChildren();
+  const ref = refFor(currentJan);
+  if(ref){ side.append(`${ref.label} ${ref.qty}`, document.createElement('br'), diffSpan(r.qty - ref.qty)); }
+}
+function diffSpan(diff){
+  const el = document.createElement('b');
+  el.className = diff > 0 ? 'plus' : diff < 0 ? 'minus' : 'zero';
+  el.textContent = diff > 0 ? `+${diff} 多い` : diff < 0 ? `${diff} 足りない` : '一致';
+  return el;
+}
+function renderStats(){
+  if(!curEvent()) return;
+  const jans = eventJans();
+  let done = 0, qty = 0;
+  jans.forEach(j => { const r = rec(j, state.step, state.day); if(r){ done++; qty += r.qty; } });
+  document.getElementById('st-done').textContent = done;
+  document.getElementById('st-left').textContent = state.step === '持ち出し' ? '-' : jans.length - done;
+  document.getElementById('st-qty').textContent = qty;
+  document.getElementById('st-done-lbl').textContent = state.step === '持ち出し' ? '持ち出す品目' : '数えた品目';
+  document.getElementById('st-left-lbl').textContent = state.step === '持ち出し' ? '' : 'まだの品目';
+  document.getElementById('st-qty-lbl').textContent = state.step === '持ち出し' ? '持ち出す個数' : state.step === '締め' ? '残数の合計' : '戻す個数';
+  document.getElementById('step-guide').innerHTML = GUIDE[state.step];
+}
+
+function renderList(){
+  const ev = curEvent(); if(!ev) return;
+  document.getElementById('list-title').textContent = state.step === '締め' ? `締め ${dayLabel(state.day)} の一覧` : `${state.step}の一覧`;
+  document.querySelectorAll('[data-filter]').forEach(c => c.setAttribute('aria-pressed', c.dataset.filter === listFilter));
+  const jans = eventJans().sort((a, b) => (master.items[a]?.name || '').localeCompare(master.items[b]?.name || '', 'ja'));
+  let outSum = 0, recSum = 0, diffCnt = 0, todo = 0;
+  const rows = jans.map(j => {
+    const r = rec(j, state.step, state.day), ref = refFor(j);
+    const out = rec(j, '持ち出し');
+    outSum += out ? out.qty : 0;
+    if(r) recSum += r.qty; else todo++;
+    const diff = r && ref ? r.qty - ref.qty : null;
+    if(diff) diffCnt++;
+    return { j, r, ref, diff };
+  });
+  const sum = document.getElementById('list-sum'); sum.replaceChildren();
+  const cell = (v, l) => { const d = document.createElement('div'); const b = document.createElement('b'); b.className = 'num'; b.textContent = v; const s = document.createElement('span'); s.textContent = l; d.append(b, s); return d; };
+  if(state.step === '持ち出し') sum.append(cell(jans.length, '品目'), cell(outSum, '持ち出し個数'), cell('', ''));
+  else sum.append(cell(rows.length - todo + '/' + rows.length, '数えた品目'), cell(recSum, state.step === '締め' ? '残数の合計' : '戻す個数'), cell(diffCnt, '差異のある品目'));
+  const ul = document.getElementById('item-list'); ul.replaceChildren();
+  const shown = rows.filter(x => listFilter === 'all' || (listFilter === 'todo' ? !x.r : x.diff));
+  if(!shown.length){ const li = document.createElement('li'); li.className = 'empty'; li.textContent = jans.length ? '条件に合う商品はありません' : 'まだ持ち出しの記録がありません'; ul.append(li); }
+  shown.forEach(x => {
+    const li = document.createElement('li');
+    const b = document.createElement('button'); b.className = 'item-btn'; b.onclick = () => { currentJan = x.j; openQty(x.j); };
+    const left = document.createElement('div');
+    const nm = document.createElement('div'); nm.className = 'item-name'; nm.textContent = master.items[x.j] ? master.items[x.j].name : x.j;
+    if(x.r){ const w = document.createElement('span'); w.className = 'who'; w.textContent = x.r.mine ? '自分' : x.r.staff; nm.append(w); }
+    const sub = document.createElement('div'); sub.className = 'item-sub num';
+    const out = rec(x.j, '持ち出し');
+    sub.textContent = state.step === '持ち出し' ? x.j : `持ち出し${out ? out.qty : 0}` + (state.step === '締め' ? `・売上${salesOf(x.j, state.day)}` : '');
+    left.append(nm, sub);
+    const right = document.createElement('div'); right.className = 'item-qty num';
+    const q = document.createElement('b'); q.textContent = x.r ? `${x.r.qty}個` : 'まだ'; right.append(q);
+    if(x.ref){ const s = document.createElement('span'); s.append(`${x.ref.label}${x.ref.qty} `); if(x.r) s.append(diffSpan(x.diff)); right.append(s); }
+    b.append(left, right); li.append(b); ul.append(li);
+  });
+  document.getElementById('sales-note').textContent = state.step === '締め' ? (status.salesNote || (status.at ? `更新 ${new Date(status.at).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})}` : '')) : '';
+  document.getElementById('box-sales').hidden = state.step !== '締め';
+  document.getElementById('box-zero').hidden = state.step === '持ち出し';
+  document.getElementById('box-finish').hidden = state.step !== '戻し';
+  document.getElementById('zero-title').textContent = state.step === '締め' ? '残っていない商品を0個で記録' : '戻す物がない商品を0個で記録';
+  document.getElementById('zero-hint').textContent = state.step === '締め'
+    ? `締め ${dayLabel(state.day)}：まだ数えていない ${todo}品目 を「残0個（売り切れ）」として記録します。全員が数え終わってから1人だけ押してください。`
+    : `まだ戻しを記録していない ${todo}品目 を「戻し0個」として記録します。全部戻し終わってから1人だけ押してください。`;
+}
+function setFilter(f){ listFilter = f; renderList(); }
+
+function renderEvents(){
+  const box = document.getElementById('ev-list'); box.replaceChildren();
+  const list = events.filter(e => e.status !== '終了');
+  if(!list.length){ const p = document.createElement('p'); p.className = 'empty'; p.textContent = '開催中・準備中のイベントはありません。下から作成してください'; box.append(p); return; }
+  list.forEach(ev => {
+    const b = document.createElement('button'); b.className = 'ev-card'; b.setAttribute('aria-pressed', ev.id === state.eventId);
+    const t = document.createElement('b'); t.textContent = ev.name;
+    const bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = ev.status; t.append(bd);
+    const s = document.createElement('span'); s.textContent = `${ev.start}${ev.end !== ev.start ? ' 〜 ' + ev.end : ''}（${ev.days.length}日間）　${ev.id}`;
+    b.append(t, s); b.onclick = () => selectEvent(ev.id);
+    box.append(b);
+  });
+}
+function renderSettings(){
+  const ev = curEvent();
+  document.getElementById('cur-event').textContent = ev ? `${ev.name}（${ev.start}${ev.end !== ev.start ? '〜' + ev.end : ''}）${ev.id}` : 'まだ選んでいません';
+  document.getElementById('conn-info').textContent = `担当者：${settings.staff || '未設定'}　商品 ${Object.keys(master.items).length}件`;
+  document.getElementById('set-sound').checked = settings.sound;
+  if(cameras.length) renderCameraSelect();
+}
+function renderPill(){
+  const p = document.getElementById('sync-pill');
+  p.classList.toggle('alert', queue.length > 0);
+  p.textContent = flushing ? '送信中…' : queue.length ? `未送信 ${queue.length}件` : !navigator.onLine ? 'オフライン' : '同期済み';
+}
+window.addEventListener('offline', renderPill);
+function renderAll(){
+  renderPill(); renderReadout(); renderStats();
+  if(currentView === 'list') renderList();
+  if(currentView === 'events') renderEvents();
+  if(currentView === 'settings') renderSettings();
+}
+function saveOptions(){ settings.sound = document.getElementById('set-sound').checked; LS.set('tana_settings', settings); }
+
+/* ========== 操作 ========== */
+async function createEvent(){
+  const name = document.getElementById('new-name').value.trim();
+  const start = document.getElementById('new-start').value;
+  const end = document.getElementById('new-end').value || start;
+  if(!name || !start){ toast('イベント名と開始日を入れてください','warn'); return; }
+  if(end < start){ toast('終了日は開始日以降にしてください','warn'); return; }
+  try{
+    const d = await api('POST', null, { action:'event_create', name, start, end, staff:settings.staff });
+    events = (d.events || []).filter(e => e.status !== '終了'); LS.set('ev_events', events);
+    document.getElementById('new-name').value = '';
+    state.eventId = ''; selectEvent(d.event.id);
+  }catch(e){ toast('作成できませんでした：' + e.message, 'ng'); }
+}
+
+async function recordZeros(){
+  if(!navigator.onLine){ toast('オンラインの時に行ってください','warn'); return; }
+  await flushQueue(); await pullStatus();
+  const jans = eventJans().filter(j => !rec(j, state.step, state.day));
+  if(!jans.length){ toast('まだ数えていない商品はありません'); return; }
+  const what = state.step === '締め' ? `締め ${dayLabel(state.day)} の残数` : '戻す数';
+  if(!confirm(`${jans.length}品目の${what}を 0個 として記録しますか？\n（全員の作業が終わってから実行してください）`)) return;
+  jans.forEach(j => enqueue(state.step, j, 0));
+  flushQueue(); renderAll();
+}
+
+async function importSales(){
+  const f = document.getElementById('csv-file').files[0];
+  if(!f){ toast('CSVファイルを選んでください','warn'); return; }
+  const buf = await f.arrayBuffer();
+  let text = new TextDecoder('utf-8').decode(buf);
+  if(text.indexOf('�') >= 0) text = new TextDecoder('shift_jis').decode(buf); // スマレジのCSVはShift_JIS
+  toast('取り込み中…');
+  try{
+    const d = await api('POST', null, { action:'event_import_sales', csv:text });
+    alert(d.message);
+    document.getElementById('csv-file').value = '';
+    await pullStatus();
+  }catch(e){ toast('取り込めませんでした：' + e.message, 'ng'); }
+}
+
+async function finishEvent(){
+  const ev = curEvent(); if(!ev) return;
+  if(queue.length){ toast('未送信のデータがあります。送信してから終了してください','ng'); return; }
+  const left = eventJans().filter(j => !rec(j, '戻し')).length;
+  if(!confirm(`「${ev.name}」を終了しますか？${left ? `\n※まだ戻しを記録していない商品が ${left}品目 あります` : ''}`)) return;
+  try{
+    const d = await api('POST', null, { action:'event_finish', eventId:ev.id });
+    events = (d.events || []).filter(e => e.status !== '終了'); LS.set('ev_events', events);
+    state.eventId = ''; saveState();
+    renderHeader(); showView('events');
+    toast('イベントを終了しました');
+  }catch(e){ toast('終了できませんでした：' + e.message, 'ng'); }
+}
+
+/* ========== 起動 ========== */
+renderCam();
+renderHeader();
+if(!settings.url || !settings.token){
+  showView('nosetup');
+}else{
+  showView(curEvent() ? 'scan' : 'events');
+  if(navigator.onLine){ if(!master.updatedAt) syncMaster(false); loadEvents(false).then(() => { renderHeader(); pullStatus(); }); }
+  flushQueue();
+}
+</script>
+</body>
+</html>

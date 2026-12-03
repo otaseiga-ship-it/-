@@ -131,6 +131,8 @@ nav button[aria-current="page"]{ color:var(--loc); font-weight:700; }
 .fig{ border:1px solid var(--line); border-radius:10px; padding:6px 8px; text-align:center; }
 .fig span{ display:block; font-size:.75rem; color:var(--muted); }
 .fig b{ display:block; font-size:1.5rem; line-height:1.3; }
+.fig .booknote{ display:block; font-size:.62rem; color:var(--muted); line-height:1.2; }
+.fig .booknote:empty{ display:none; }
 .fig.input{ border:2px solid var(--loc); background:var(--loc-soft); }
 .fig.input b{ font-size:2.3rem; color:var(--loc); }
 .fig.input b.empty{ opacity:.3; }
@@ -300,6 +302,11 @@ nav button[aria-current="page"]{ color:var(--loc); font-weight:700; }
       <button class="btn danger" style="width:100%" onclick="startNewSession()">新しい棚卸を始める（今のカウントを消去）</button>
     </div>
     <div class="block">
+      <h2>イベント物販</h2>
+      <p class="hint">イベントの持ち出し・締め・戻しは、月末の棚卸と混ざらないよう<b>別の画面</b>で行います（紫色の画面）。この画面の記録とは別に保存されます。</p>
+      <a class="btn" style="display:block;text-align:center;text-decoration:none" href="./event.html">🎪 イベント物販の画面を開く</a>
+    </div>
+    <div class="block">
       <h2>接続設定</h2>
       <p class="hint" id="conn-info"></p>
       <button class="btn" style="width:100%" onclick="showSetup()">URL・合言葉・担当者を変更</button>
@@ -321,7 +328,7 @@ nav button[aria-current="page"]{ color:var(--loc); font-weight:700; }
     <div class="ro-name" id="qty-name" style="margin-bottom:0"></div>
     <div class="team-alert" id="qty-team" hidden></div>
     <div class="entry-figs">
-      <div class="fig"><span>帳簿在庫</span><b class="num" id="qty-system">-</b></div>
+      <div class="fig"><span>帳簿在庫</span><b class="num" id="qty-system">-</b><small class="booknote" id="qty-booknote"></small></div>
       <div class="fig input"><span>実在庫</span><b class="num" id="qty-display">0</b></div>
       <div class="fig"><span>差異</span><b class="num" id="qty-diff">-</b></div>
     </div>
@@ -423,12 +430,18 @@ async function api(method, params, body){
   }finally{ clearTimeout(timer); }
 }
 
+// total（理論値＝店舗＋倉庫の合計）は、在庫管理ファイルと連携している時だけ届く
+function masterItem(name, warehouse, store, total){
+  const it = { name, warehouse:Number(warehouse)||0, store:Number(store)||0 };
+  if(total !== undefined && total !== null && total !== '') it.total = Number(total)||0;
+  return it;
+}
 async function syncMaster(manual){
   try{
     const data = await api('GET', { action:'master' });
     const items = {};
     (data.items || []).forEach(it => {
-      items[String(it.jan).trim()] = { name:it.name, warehouse:Number(it.warehouse)||0, store:Number(it.store)||0 };
+      items[String(it.jan).trim()] = masterItem(it.name, it.warehouse, it.store, it.total);
     });
     master = { updatedAt:new Date().toISOString(), items };
     LS.set('tana_master', master);
@@ -448,7 +461,7 @@ async function lookupOne(jan){
   try{
     const d = await api('GET', { barcode:jan });
     if(d.status === 'success'){
-      master.items[jan] = { name:d.name, warehouse:Number(d.stock_warehouse)||0, store:Number(d.stock_store)||0 };
+      master.items[jan] = masterItem(d.name, d.stock_warehouse, d.stock_store, d.total);
       LS.set('tana_master', master);
       return true;
     }
@@ -460,7 +473,7 @@ async function lookupOne(jan){
 let flushing = false, flushTimer, lastError = 0;
 function enqueueRecord(jan, loc, actual){
   const it = master.items[jan];
-  const system = it ? it[sysKey(loc)] : 0;
+  const system = it ? bookFor(jan, loc) : 0;
   queue.push({ id:makeId(), location:loc, jan, name:it ? it.name : '', system, actual, diff:actual - system });
   saveQueue();
   clearTimeout(flushTimer);
@@ -514,6 +527,22 @@ setInterval(() => { if(!document.hidden && !flushing) pullTeam(); }, 20000);
 /* ========== カウント処理 ========== */
 let currentJan = null, lastCode = '', lastTime = 0;
 const sysKey = loc => loc === '倉庫' ? 'warehouse' : 'store';
+const otherLoc = loc => loc === '倉庫' ? '店舗' : '倉庫';
+// 帳簿在庫。在庫管理ファイル連携時は「理論値（全体）− もう一方の場所で数えた数」
+function bookFor(jan, loc=session.location){
+  const it = master.items[jan];
+  if(!it) return null;
+  if(it.total === undefined) return it[sysKey(loc)];
+  const other = latest(jan, otherLoc(loc));
+  return it.total - (other ? other.actual : 0);
+}
+// 連携時、もう一方の場所がまだ数えられていなければ、その旨の説明を返す（差異は仮の値）
+function bookNote(jan, loc=session.location){
+  const it = master.items[jan];
+  if(!it || it.total === undefined) return '';
+  const other = latest(jan, otherLoc(loc));
+  return other ? `全体${it.total}−${otherLoc(loc)}${other.actual}` : `全体${it.total}（${otherLoc(loc)}は未カウント）`;
+}
 const getCount = (jan, loc=session.location) => session.counts[loc][jan] || 0;
 // 最新の確定数（自分の入力 → 全員の記録の順で探す）
 function latest(jan, loc=session.location){
@@ -629,7 +658,8 @@ function qtyResult(){
 }
 function renderQty(){
   const it = master.items[qtyJan];
-  const sys = it ? it[sysKey(qtyLoc)] : null;
+  const sys = it ? bookFor(qtyJan, qtyLoc) : null;
+  document.getElementById('qty-booknote').textContent = it ? bookNote(qtyJan, qtyLoc) : '';
   const disp = document.getElementById('qty-display');
   const v = qtyResult();
   disp.textContent = v === null ? '0' : v;
@@ -935,7 +965,7 @@ function renderReadout(){
   document.getElementById('ro-name').textContent = it ? it.name : currentJan;
   document.getElementById('ro-count').textContent = c;
   document.getElementById('ro-loc').textContent = `直前の入力（${session.location}）`;
-  const sys = it ? it[sysKey(session.location)] : null;
+  const sys = it ? bookFor(currentJan, session.location) : null;
   document.getElementById('ro-system').textContent = sys === null ? '-' : sys;
   const d = document.getElementById('ro-diff');
   d.replaceChildren(sys === null ? document.createTextNode('-') : diffHtml(c - sys));
@@ -978,8 +1008,9 @@ function makeItemRow(jan, loc, onTap){
   right.append(q);
   if(it){
     const s = document.createElement('span');
-    s.append(`帳簿${it[sysKey(loc)]} `);
-    if(info) s.append(diffHtml(info.actual - it[sysKey(loc)]));
+    const book = bookFor(jan, loc);
+    s.append(`帳簿${book} `);
+    if(info) s.append(diffHtml(info.actual - book));
     right.append(s);
   }
   b.append(left, right); li.append(b);
@@ -993,7 +1024,7 @@ function renderList(){
   document.querySelectorAll('[data-filter]').forEach(c => c.setAttribute('aria-pressed', c.dataset.filter === listFilter));
   const ul = document.getElementById('count-list'); ul.replaceChildren();
   let jans = listFilter === 'mine' ? Object.keys(session.counts[loc]) : countedJans(loc);
-  if(listFilter === 'diff') jans = jans.filter(j => { const it = master.items[j]; return it && latest(j, loc).actual !== it[sysKey(loc)]; });
+  if(listFilter === 'diff') jans = jans.filter(j => { const it = master.items[j]; return it && latest(j, loc).actual !== bookFor(j, loc); });
   jans.sort((a, b) => (master.items[a]?.name || '').localeCompare(master.items[b]?.name || '', 'ja'));
   if(!jans.length){
     const li = document.createElement('li'); li.className = 'empty';
@@ -1014,7 +1045,7 @@ function renderLeft(){
   }else{
     document.getElementById('left-title').textContent = `${loc}でまだ数えていない商品`;
     jans = jans.filter(j => !isCounted(j, loc));
-    jans.sort((a, b) => master.items[b][sysKey(loc)] - master.items[a][sysKey(loc)]); // 帳簿在庫が多い順
+    jans.sort((a, b) => bookFor(b, loc) - bookFor(a, loc)); // 帳簿在庫が多い順
   }
   if(!master.updatedAt){
     const li = document.createElement('li'); li.className = 'empty'; li.textContent = '商品データがありません。設定から取得してください'; ul.append(li); return;
@@ -1061,8 +1092,8 @@ async function closeOut(){
   if(!navigator.onLine){ toast('締めはオンラインの時に行ってください','warn'); return; }
   await flushQueue();
   await pullTeam(); // 直前の全員の状況を確認してから
-  const key = sysKey(loc);
-  const zeros = Object.keys(master.items).filter(j => !isCounted(j, loc) && master.items[j][key] !== 0);
+  // 連携時は「理論値 − もう一方の場所で数えた数」が1以上のもの（＝ここにあるはずなのに誰も数えていない）
+  const zeros = Object.keys(master.items).filter(j => !isCounted(j, loc) && (master.items[j].total === undefined ? bookFor(j, loc) !== 0 : bookFor(j, loc) > 0));
   if(!zeros.length){ toast(`${loc}で未カウントの商品（帳簿在庫1以上）はありません`); return; }
   if(!confirm(`${loc}で誰も数えていない ${zeros.length}件 を、実在庫0個として記録しますか？\n（全員の作業が終わってから実行してください）`)) return;
   zeros.forEach(j => { setCount(j, 0, loc); enqueueRecord(j, loc, 0); });
@@ -1085,7 +1116,7 @@ function startNewSession(){
 function exportCsv(){
   const rows = [['場所','JAN','商品名','帳簿在庫','実在庫','差異']];
   LOCS.forEach(loc => Object.keys(session.counts[loc]).forEach(j => {
-    const it = master.items[j]; const sys = it ? it[sysKey(loc)] : '';
+    const it = master.items[j]; const sys = it ? bookFor(j, loc) : '';
     const c = session.counts[loc][j];
     rows.push([loc, j, it ? it.name : '未登録', sys, c, it ? c - sys : '']);
   }));
