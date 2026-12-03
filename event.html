@@ -41,6 +41,9 @@ header{ position:sticky; top:env(safe-area-inset-top,0px); z-index:9; background
 .app-name{ font-weight:700; font-size:.85rem; opacity:.9; }
 .sync-pill{ font-size:.8rem; padding:3px 10px; border-radius:999px; background:rgba(255,255,255,.2); border:0; color:inherit; }
 .sync-pill.alert{ background:var(--surface); color:var(--ng); font-weight:700; }
+.head-btns{ display:flex; align-items:center; gap:6px; }
+/* もう一方の画面（月末の棚卸）への切り替え */
+.switch-app{ font-size:.8rem; font-weight:700; padding:3px 10px; border-radius:999px; background:var(--surface); color:#2257C9; text-decoration:none; white-space:nowrap; }
 .ev-name{ font-size:1.15rem; font-weight:700; margin:4px 0 8px; word-break:break-all; }
 .ev-name small{ font-size:.8rem; font-weight:400; opacity:.85; margin-left:6px; }
 .steps{ display:grid; grid-template-columns:repeat(3,1fr); background:rgba(0,0,0,.2); border-radius:10px; padding:4px; gap:4px; }
@@ -154,7 +157,10 @@ nav button[aria-current="page"]{ color:var(--loc); font-weight:700; }
 <header>
   <div class="head-row">
     <span class="app-name">🎪 イベント物販ターミナル</span>
-    <button class="sync-pill" id="sync-pill" onclick="flushQueue(true)">準備中</button>
+    <span class="head-btns">
+      <a class="switch-app" href="./" onclick="return leaveApp('月末の棚卸')">📦 棚卸へ</a>
+      <button class="sync-pill" id="sync-pill" onclick="flushQueue(true)">準備中</button>
+    </span>
   </div>
   <div class="ev-name" id="ev-name">イベントを選んでください</div>
   <div class="steps" id="steps" role="group" aria-label="作業の種類" hidden>
@@ -1012,6 +1018,12 @@ async function finishEvent(){
     renderHeader(); showView('events');
     toast('イベントを終了しました');
   }catch(e){ toast('終了できませんでした：' + e.message, 'ng'); }
+}
+
+// もう一方の画面へ移る前の確認（未送信の記録は消えずに、この画面を次に開いた時に送られる）
+function leaveApp(name){
+  if(!queue.length) return true;
+  return confirm(`未送信の記録が ${queue.length}件 あります。\n${name}の画面に移っても消えませんが、この画面を次に開くまで送信されません。\n移りますか？`);
 }
 
 /* ========== 起動 ========== */
