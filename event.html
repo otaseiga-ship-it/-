@@ -198,7 +198,7 @@ nav button[aria-current="page"]{ color:var(--loc); font-weight:700; }
         <div style="flex:1"><label class="lbl" for="new-end">終了日</label><input class="field" id="new-end" type="date"></div>
       </div>
       <p class="hint">1日だけのイベントは、開始日と終了日を同じ日にしてください。スマレジの売上を特定のレジ端末だけで数えたい時は、スプレッドシートの「イベント」シートの「端末ID」に入れてください（空欄ならその日の売上すべて）。</p>
-      <button class="btn primary wide" onclick="createEvent()">作成してこのイベントを選ぶ</button>
+      <button class="btn primary wide" onclick="createNewEvent()">作成してこのイベントを選ぶ</button>
     </div>
   </section>
 
@@ -966,7 +966,8 @@ function renderAll(){
 function saveOptions(){ settings.sound = document.getElementById('set-sound').checked; LS.set('tana_settings', settings); }
 
 /* ========== 操作 ========== */
-async function createEvent(){
+// ※ 関数名を createEvent にしないこと（ボタンの onclick では document.createEvent が先に呼ばれてしまう）
+async function createNewEvent(){
   const name = document.getElementById('new-name').value.trim();
   const start = document.getElementById('new-start').value;
   const end = document.getElementById('new-end').value || start;
