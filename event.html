@@ -197,7 +197,7 @@ nav button[aria-current="page"]{ color:var(--loc); font-weight:700; }
         <div style="flex:1"><label class="lbl" for="new-start">開始日</label><input class="field" id="new-start" type="date"></div>
         <div style="flex:1"><label class="lbl" for="new-end">終了日</label><input class="field" id="new-end" type="date"></div>
       </div>
-      <p class="hint">1日だけのイベントは、開始日と終了日を同じ日にしてください。スマレジの売上を特定のレジ端末だけで数えたい時は、スプレッドシートの「イベント」シートの「端末ID」に入れてください（空欄ならその日の売上すべて）。</p>
+      <p class="hint">1日だけのイベントは、開始日と終了日を同じ日にしてください。作ったイベントは「イベント物販管理」スプレッドシート（棚卸アプリ › イベント フォルダ）の「イベント」シートに入り、名前・日付・端末IDはそこで直せます。持っていく商品は「持ち出し予定」シートに入れておくと、持ち出しの時に予定数との差が出ます。</p>
       <button class="btn primary wide" onclick="createNewEvent()">作成してこのイベントを選ぶ</button>
     </div>
   </section>
@@ -518,14 +518,18 @@ function lastCloseFor(jan){
   const e = expectFor(jan, ev.days[ev.days.length - 1]);
   return e === null ? null : { qty:e, label:'見込み残' };
 }
-// 持ち出した商品の一覧（持ち出しの工程では、自分が触った商品も含む）
+// 持ち出し予定数（スプレッドシート「持ち出し予定」。無ければ undefined）
+const planOf = jan => { const it = status.items[jan]; return it && it.plan !== undefined ? it.plan : undefined; };
+const hasPlan = () => Object.keys(status.items).some(j => planOf(j) !== undefined);
+// 対象の商品：持ち出しの工程では「持ち出した商品＋予定の商品」、締め・戻しでは「持ち出した商品」
 function eventJans(){
-  const set = new Set(Object.keys(status.items).filter(j => rec(j, '持ち出し')));
+  const set = new Set(Object.keys(status.items).filter(j => rec(j, '持ち出し') || (state.step === '持ち出し' && planOf(j) !== undefined)));
   Object.keys(local).forEach(k => { const [ev, kind, , jan] = k.split('|'); if(ev === state.eventId && kind === '持ち出し') set.add(jan); });
   return [...set];
 }
 // 工程ごとの「参考の数」（差異の基準）
 function refFor(jan){
+  if(state.step === '持ち出し'){ const p = planOf(jan); return p === undefined ? null : { qty:p, label:'予定数', note:'' }; }
   if(state.step === '締め'){ const e = expectFor(jan, state.day); return e === null ? null : { qty:e, label:'見込み残', note:`持ち出し${rec(jan,'持ち出し') ? rec(jan,'持ち出し').qty : 0}・売上${salesOf(jan, state.day)}` }; }
   if(state.step === '戻し'){ const l = lastCloseFor(jan); return l ? { qty:l.qty, label:l.label, note:'' } : null; }
   return null;
@@ -566,6 +570,9 @@ function handleCode(raw, source){
     setScanStatus(`「${master.items[jan].name}」はこのイベントで持ち出していません`, true);
     toast('持ち出していない商品です。持ち出しの記録漏れなら「① 持ち出し」で先に記録してください','warn');
     return;
+  }
+  if(state.step === '持ち出し' && hasPlan() && planOf(jan) === undefined){
+    toast(`「${master.items[jan].name}」は持ち出し予定にない商品です。持っていく場合はそのまま数を入れてください`, 'warn');
   }
   lastCode = jan; lastTime = now; lastSource = source;
   const done = rec(jan, state.step, state.day);
@@ -846,7 +853,7 @@ function renderHeader(){
 }
 
 const GUIDE = {
-  '持ち出し':'① <b>持ち出し</b>：倉庫からイベントに持っていく商品を読み、<b>持ち出す数</b>を入力します。持ち出しは1回だけ。数え直した時は同じ商品を読んで入力し直すと上書きされます。',
+  '持ち出し':'① <b>持ち出し</b>：倉庫からイベントに持っていく商品を読み、<b>持ち出す数</b>を入力します。スプレッドシートの「持ち出し予定」に入れた商品は、予定数との差が出ます（一覧の「まだ」で持ち忘れも分かります）。数え直した時は同じ商品を読んで入力し直すと上書きされます。',
   '締め':'② <b>締め</b>：その日の販売が終わったら、残っている商品を読んで<b>今ある数</b>を入力します。見込み残（持ち出し数 − 売れた数）との差異が出ます。先に一覧画面からスマレジの売上CSVを取り込むと、見込み残が正しく出ます。',
   '戻し':'③ <b>戻し</b>：イベントが終わったら、倉庫に戻す商品を読んで<b>戻す数</b>を入力します。最後の締め残との差異が出ます。全部戻したら一覧画面から「イベントを終了」。'
 };
@@ -875,10 +882,11 @@ function renderStats(){
   let done = 0, qty = 0;
   jans.forEach(j => { const r = rec(j, state.step, state.day); if(r){ done++; qty += r.qty; } });
   document.getElementById('st-done').textContent = done;
-  document.getElementById('st-left').textContent = state.step === '持ち出し' ? '-' : jans.length - done;
+  const planned = state.step === '持ち出し' && hasPlan();
+  document.getElementById('st-left').textContent = state.step === '持ち出し' && !planned ? '-' : jans.length - done;
   document.getElementById('st-qty').textContent = qty;
   document.getElementById('st-done-lbl').textContent = state.step === '持ち出し' ? '持ち出す品目' : '数えた品目';
-  document.getElementById('st-left-lbl').textContent = state.step === '持ち出し' ? '' : 'まだの品目';
+  document.getElementById('st-left-lbl').textContent = state.step === '持ち出し' ? (planned ? '予定でまだの品目' : '') : 'まだの品目';
   document.getElementById('st-qty-lbl').textContent = state.step === '持ち出し' ? '持ち出す個数' : state.step === '締め' ? '残数の合計' : '戻す個数';
   document.getElementById('step-guide').innerHTML = GUIDE[state.step];
 }
@@ -900,7 +908,7 @@ function renderList(){
   });
   const sum = document.getElementById('list-sum'); sum.replaceChildren();
   const cell = (v, l) => { const d = document.createElement('div'); const b = document.createElement('b'); b.className = 'num'; b.textContent = v; const s = document.createElement('span'); s.textContent = l; d.append(b, s); return d; };
-  if(state.step === '持ち出し') sum.append(cell(jans.length, '品目'), cell(outSum, '持ち出し個数'), cell('', ''));
+  if(state.step === '持ち出し') sum.append(cell(rows.length - todo + '/' + rows.length, '持ち出した品目'), cell(outSum, '持ち出し個数'), cell(diffCnt, '予定と違う品目'));
   else sum.append(cell(rows.length - todo + '/' + rows.length, '数えた品目'), cell(recSum, state.step === '締め' ? '残数の合計' : '戻す個数'), cell(diffCnt, '差異のある品目'));
   const ul = document.getElementById('item-list'); ul.replaceChildren();
   const shown = rows.filter(x => listFilter === 'all' || (listFilter === 'todo' ? !x.r : x.diff));
@@ -909,11 +917,11 @@ function renderList(){
     const li = document.createElement('li');
     const b = document.createElement('button'); b.className = 'item-btn'; b.onclick = () => { currentJan = x.j; openQty(x.j); };
     const left = document.createElement('div');
-    const nm = document.createElement('div'); nm.className = 'item-name'; nm.textContent = master.items[x.j] ? master.items[x.j].name : x.j;
+    const nm = document.createElement('div'); nm.className = 'item-name'; nm.textContent = master.items[x.j] ? master.items[x.j].name : ((status.items[x.j] || {}).name || x.j);
     if(x.r){ const w = document.createElement('span'); w.className = 'who'; w.textContent = x.r.mine ? '自分' : x.r.staff; nm.append(w); }
     const sub = document.createElement('div'); sub.className = 'item-sub num';
     const out = rec(x.j, '持ち出し');
-    sub.textContent = state.step === '持ち出し' ? x.j : `持ち出し${out ? out.qty : 0}` + (state.step === '締め' ? `・売上${salesOf(x.j, state.day)}` : '');
+    sub.textContent = state.step === '持ち出し' ? x.j + (planOf(x.j) !== undefined ? '' : (hasPlan() ? '　予定外' : '')) : `持ち出し${out ? out.qty : 0}` + (state.step === '締め' ? `・売上${salesOf(x.j, state.day)}` : '');
     left.append(nm, sub);
     const right = document.createElement('div'); right.className = 'item-qty num';
     const q = document.createElement('b'); q.textContent = x.r ? `${x.r.qty}個` : 'まだ'; right.append(q);

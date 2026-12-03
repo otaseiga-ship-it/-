@@ -782,17 +782,29 @@ function toCell_(v) {
 
 /* ---------- イベント物販 ---------- */
 // イベントごとに「持ち出し → 毎日の締め（残数を数える） → 戻し」を記録し、スマレジの売上と照らし合わせる
-// 棚卸スプレッドシートの3種類のシートを使う（無ければ自動で作る）
+// 「イベント物販管理」スプレッドシート（棚卸ファイルの「連携設定」B8 のURL。空なら棚卸ファイル自身）のシートを使う
 //   イベント       … 一覧（1行＝1イベント）。端末ID を入れると、その端末の売上だけをイベントの売上として数える
+//   持ち出し予定   … イベントごとに持っていく商品と予定数（任意）。アプリの持ち出しで予定数との差が出る
 //   イベント記録   … アプリから届いた記録（持ち出し・締め・戻し）をすべて残す
 //   EV_イベントID  … イベントごとの集計（商品ごとに 持ち出し・日別の売上と締め・差異・戻し・金額）
-const EVENT = { LIST: 'イベント', LOG: 'イベント記録', SHEET_PREFIX: 'EV_' };
+const EVENT = { LIST: 'イベント', PLAN: '持ち出し予定', LOG: 'イベント記録', SHEET_PREFIX: 'EV_' };
 const EVENT_LIST_HEADER = ['イベントID', 'イベント名', '開始日', '終了日', '端末ID（任意）', '状態', '作成日時', '作成者', 'メモ'];
+const EVENT_PLAN_HEADER = ['イベントID', 'JAN', '商品名（確認用）', '予定数', 'メモ'];
 const EVENT_LOG_HEADER = ['記録日時', 'イベントID', 'イベント名', '種類', '日付', 'JAN', '商品名', '数量', '担当者', '送信ID'];
 const EVENT_KINDS = ['持ち出し', '締め', '戻し'];
 
+// イベント物販管理ファイル（連携設定 B8）。1回の実行の中では開き直さない
+let EVENT_BOOK_CACHE = null;
+function eventBook_() {
+  if (EVENT_BOOK_CACHE) return EVENT_BOOK_CACHE;
+  const cfg = getLinkSettings_();
+  const url = String(cfg.sheet.getRange('B8').getValue() || '').trim();
+  EVENT_BOOK_CACHE = url ? SpreadsheetApp.openByUrl(url) : SpreadsheetApp.getActive();
+  return EVENT_BOOK_CACHE;
+}
+
 function eventSheet_(name, header) {
-  const ss = SpreadsheetApp.getActive();
+  const ss = eventBook_();
   let sh = ss.getSheetByName(name);
   if (!sh) {
     sh = ss.insertSheet(name);
@@ -919,6 +931,18 @@ function eventStatus_(eventId) {
       else if (r[3] === '戻し') it.ret = rec;
     });
   }
+  // 持ち出し予定（予定数・まだ持ち出していない商品も一覧に出す）
+  const plan = eventSheet_(EVENT.PLAN, EVENT_PLAN_HEADER);
+  const pn = plan.getLastRow() - 1;
+  if (pn > 0) {
+    plan.getRange(2, 1, pn, 4).getValues().forEach(r => {
+      if (String(r[0]).trim() !== ev.id) return;
+      const jan = janToString_(r[1]); if (!jan) return;
+      const it = get(jan);
+      it.plan = (it.plan || 0) + (Number(r[3]) || 0);
+      if (!it.name) it.name = String(r[2] || '');
+    });
+  }
   // スマレジ売上（在庫管理ファイル）：イベントの日付・端末の分
   let salesNote = '';
   try {
@@ -981,7 +1005,7 @@ function buildEventSheet_(eventId) {
   const ev = st.event;
   let cost = {};
   try { cost = costMap_(); } catch (e) { /* 在庫管理ファイルが読めない時は原価なし */ }
-  const head = ['JAN', '商品名', '原価', '持ち出し数', '持ち出し原価額'];
+  const head = ['JAN', '商品名', '原価', '持ち出し予定数', '持ち出し数', '予定との差', '持ち出し原価額'];
   ev.days.forEach((d, i) => {
     const lbl = `${i + 1}日目(${d.slice(5).replace('-', '/')})`;
     head.push(`${lbl} 売上数`, `${lbl} 売上金額`, `${lbl} 見込み残`, `${lbl} 締め残`, `${lbl} 差異`);
@@ -992,7 +1016,8 @@ function buildEventSheet_(eventId) {
     const it = st.items[jan];
     const out = it.out ? it.out.qty : 0;
     const unit = cost[jan] || 0;
-    const row = [jan, it.name || '', unit, it.out ? out : '', it.out ? out * unit : ''];
+    const planned = it.plan === undefined ? '' : it.plan;
+    const row = [jan, it.name || '', unit, planned, it.out ? out : '', planned === '' ? '' : out - planned, it.out ? out * unit : ''];
     let prev = it.out ? out : null, lastClose = null, salesQty = 0, salesAmt = 0;
     ev.days.forEach(d => {
       const s = it.sales[d] || 0, a = it.amount[d] || 0;
@@ -1016,7 +1041,7 @@ function buildEventSheet_(eventId) {
   });
 
   const name = EVENT.SHEET_PREFIX + ev.id;
-  const ss = SpreadsheetApp.getActive();
+  const ss = eventBook_();
   const sh = ss.getSheetByName(name) || ss.insertSheet(name);
   sh.clear();
   const title = [[`${ev.name}（${ev.start}${ev.end !== ev.start ? '〜' + ev.end : ''}）　状態：${ev.status}　端末ID：${ev.terminal || '指定なし（その日のスマレジ売上すべて）'}`]];
@@ -1029,7 +1054,7 @@ function buildEventSheet_(eventId) {
     sh.getRange(4 + rows.length, 1, 1, head.length).setValues([total]).setFontWeight('bold').setBackground('#EFE9F8');
     sh.getRange(4, 3, rows.length + 1, head.length - 2).setNumberFormat('#,##0');
     // 差異のある所を赤字に
-    const diffCols = head.map((h, i) => (/差異/.test(h) ? i : -1)).filter(i => i >= 0);
+    const diffCols = head.map((h, i) => (/差異|予定との差/.test(h) ? i : -1)).filter(i => i >= 0);
     diffCols.forEach(ci => {
       const rng = sh.getRange(4, ci + 1, rows.length, 1);
       rng.setFontColors(rows.map(r => [typeof r[ci] === 'number' && r[ci] !== 0 ? '#C62828' : '#1F2933']));
